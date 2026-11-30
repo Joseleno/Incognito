@@ -25,7 +25,7 @@
 
   <!-- Dialetos: o driver de cada banco só no projeto do dialeto. -->
   <ItemGroup>
-    <PackageVersion Include="Npgsql" Version="10.0.3" />
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
   </ItemGroup>
 
   <!-- Benchmarks (solução própria em benchmarks/) -->
@@ -41,10 +41,10 @@
     <VersaoXunit>4.0.3</VersaoXunit>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="coverlet.MTP" Version="10.1.0" />
-    <PackageVersion Include="Corvus.Json.Validator" Version="5.8.8" />
+    <PackageVersion Include="coverlet.MTP" Version="10.1.1" />
+    <PackageVersion Include="Corvus.Json.Validator" Version="5.8.12" />
     <PackageVersion Include="CsCheck" Version="5.0.1" />
-    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageVersion Include="xunit.v3" Version="$(VersaoXunit)" />
     <PackageVersion Include="xunit.v3.assert" Version="$(VersaoXunit)" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="$(VersaoXunit)" />
