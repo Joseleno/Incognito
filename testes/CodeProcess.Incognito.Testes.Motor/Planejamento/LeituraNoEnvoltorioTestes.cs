@@ -113,6 +113,83 @@ public sealed class LeituraNoEnvoltorioTestes
     }
 
     [Fact]
+    public async Task Os_extremos_saem_na_ordem_do_pedido_e_nunca_com_a_mensagem_do_dialeto()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        var faixa = new FaixaInteira { Minimo = 1, Maximo = 90 };
+        var pedido = new PedidoExtremos
+        {
+            Tabela = _coluna.Tabela,
+            Itens = [new() { Coluna = "pedido", Extremo = Extremo.Maior, Faixa = faixa }, new() { Coluna = "pedido", Extremo = Extremo.Menor, Faixa = faixa }],
+        };
+        Exception[] falhas =
+        [
+            new IncognitoException("INC3397", "O valor " + Sentinela + " não coube."),
+            new DialetoRecusouException("INC3396", "A coluna " + Sentinela + " não é inteira."),
+            new InvalidOperationException(Sentinela),
+        ];
+
+        foreach (var lado in new[] { LadoBanco.Origem, LadoBanco.Destino })
+        {
+            await using var banco = await ConectarAsync(new Comportamento(), lado);
+            await using var sessao = await banco.AbrirLeituraAsync(_dois, cancelamento);
+            Assert.Equal([31L, 32L], await sessao.Leitores[0].LerExtremosAsync(pedido, cancelamento));
+        }
+
+        foreach (var lancada in falhas)
+        {
+            await using var sessao = await AbrirAsync(new Comportamento { AoLer = lancada });
+            var falha = await Assert.ThrowsAsync<FalhaDialetoException>(() => sessao.Leitores[0].LerExtremosAsync(pedido, cancelamento));
+
+            Assert.Equal(lancada is IncognitoException incognito ? incognito.Codigo : CodigosPlanejar.FalhaDoDialeto, falha.Codigo);
+            Assert.Null(falha.InnerException);
+            Assert.DoesNotContain(Sentinela, falha.ToString(), StringComparison.Ordinal);
+        }
+
+        // Fora da faixa pedida, o valor iria para uma sequence que não o gera: falha, sem o valor; a lista que lança ao ser
+        // enumerada, também, sem a mensagem.
+        foreach (var fora in new long?[][] { [91, 5], [5, 0], [5, long.MinValue] })
+        {
+            await using var sessao = await AbrirAsync(new Comportamento { Extremos = fora });
+            var falha = await Assert.ThrowsAsync<FalhaDialetoException>(() => sessao.Leitores[0].LerExtremosAsync(pedido, cancelamento));
+            Assert.Equal("INC3002", falha.Codigo);
+            Assert.DoesNotContain("91", falha.ToString(), StringComparison.Ordinal);
+        }
+
+        await using (var nulos = await AbrirAsync(new Comportamento { Extremos = [null, 1] }))
+        {
+            Assert.Equal([null, 1L], await nulos.Leitores[0].LerExtremosAsync(pedido, cancelamento));
+        }
+
+        foreach (var lista in new[] { new ListaHostil(lancar: true), new ListaHostil(lancar: false) })
+        {
+            await using var hostil = await AbrirAsync(new Comportamento { Extremos = lista });
+            var falha = await Assert.ThrowsAsync<FalhaDialetoException>(() => hostil.Leitores[0].LerExtremosAsync(pedido, cancelamento));
+            Assert.DoesNotContain(Sentinela, falha.ToString(), StringComparison.Ordinal);
+        }
+
+        // Um extremo a menos trocaria os valores de coluna.
+        await using var curta = await AbrirAsync(new Comportamento { Extremos = [31] });
+        Assert.Equal(CodigosPlanejar.FalhaDoDialeto, (await Assert.ThrowsAsync<FalhaDialetoException>(() => curta.Leitores[0].LerExtremosAsync(pedido, cancelamento))).Codigo);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => curta.Leitores[0].LerExtremosAsync(null!, cancelamento));
+
+        var segurar = new TaskCompletionSource<long?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var presa = await AbrirAsync(new Comportamento { Segurar = segurar.Task });
+        var primeira = presa.Leitores[0].LerExtremosAsync(pedido, cancelamento);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => presa.Leitores[0].LerExtremosAsync(pedido, cancelamento));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => presa.Leitores[0].LerMaiorValorAsync(_coluna, cancelamento));
+        segurar.SetResult(5);
+        Assert.Equal([5L, 6L], await primeira);
+        Assert.Equal(5L, await presa.Leitores[0].LerMaiorValorAsync(_coluna, cancelamento));
+
+        using var fonte = new CancellationTokenSource();
+        await fonte.CancelAsync();
+        await using var cancelada = await AbrirAsync(new Comportamento { AoLer = new OperationCanceledException(Sentinela, fonte.Token) });
+        var cancelado = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelada.Leitores[0].LerExtremosAsync(pedido, fonte.Token));
+        Assert.DoesNotContain(Sentinela, cancelado.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_releitura_e_a_idade_sao_conferidas_e_o_descarte_nunca_lanca()
     {
         var cancelamento = TestContext.Current.CancellationToken;
@@ -208,6 +285,8 @@ public sealed class LeituraNoEnvoltorioTestes
 
         internal Task<long?>? Segurar { get; init; }
 
+        internal IReadOnlyList<long?>? Extremos { get; init; }
+
         internal Exception? AoReler { get; init; }
 
         internal long? Idade { get; init; } = 0;
@@ -295,10 +374,33 @@ public sealed class LeituraNoEnvoltorioTestes
         }
     }
 
+    // Diz ter dois itens; ao ser enumerada, lança, ou só entrega um.
+    private sealed class ListaHostil(bool lancar) : IReadOnlyList<long?>
+    {
+        public int Count => 2;
+
+        public long? this[int index] => lancar ? throw new InvalidOperationException(Sentinela) : 5;
+
+        public IEnumerator<long?> GetEnumerator()
+        {
+            yield return lancar ? throw new InvalidOperationException(Sentinela) : 5;
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private sealed class LeitorDeLeitura(Comportamento comportamento) : LeitorDaSessao
     {
-        protected override Task<long?> LerMaiorValorAsyncCore(ReferenciaColuna coluna, CancellationToken cancelamento) =>
-            comportamento.AoLer is { } falha ? Task.FromException<long?>(falha) : comportamento.Segurar ?? Task.FromResult<long?>(31);
+        protected override async Task<IReadOnlyList<long?>> LerExtremosAsyncCore(PedidoExtremos pedido, CancellationToken cancelamento)
+        {
+            if (comportamento.AoLer is { } falha)
+            {
+                throw falha;
+            }
+
+            var primeiro = comportamento.Segurar is { } segurar ? await segurar : 31;
+            return comportamento.Extremos ?? [.. pedido.Itens.Select((_, indice) => primeiro + indice)];
+        }
 
         protected override Task<LeituraTabela> AbrirTabelaAsyncCore(PedidoLeituraTabela pedido, CancellationToken cancelamento) =>
             throw new NotSupportedException("O leitor do envoltório só lê o maior valor.");

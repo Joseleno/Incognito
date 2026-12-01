@@ -1,7 +1,8 @@
 -- Esquema de conformidade do PostgreSQL, criado pelo administrador nos dois bancos-modelo que cada teste clona (no da
 -- origem fica tudo do administrador; no do destino, a posse passa ao dono). Só dados sintéticos. O texto zqSENTINELAqz
 -- aparece em default de coluna e de domínio, valor de coluna acrescentada com default (attmissingval), CHECK (também
--- constante), expressão e predicado de índice único, expressão e predicado de exclusão, expressão da chave de partição,
+-- constante), expressão e predicado de índice único, expressão de estatística estendida, expressão e predicado de exclusão,
+-- expressão da chave de partição,
 -- comentários (tabela, coluna, índice, restrição, trigger e colação), linhas (com estatística comum e estendida), large
 -- object, limite de partição, expressão de coluna gerada, política de segurança por linha, materialized view e view lida
 -- por ela, corpo de função, argumentos e WHEN de trigger, opções de foreign
@@ -204,12 +205,19 @@ CREATE TABLE loja.com_dominio (valor loja.obrigatorio);
 -- Sequences: uma com OWNED BY e sem default (nenhuma coluna a usa) e uma pelo default de domínios (a coluna com default
 -- próprio não a usa, nem a do domínio criado sobre outro antes de o outro ganhar o default: o banco não sobe a cadeia).
 CREATE SEQUENCE loja.seq_avulsa OWNED BY loja.objetos.id;
+ALTER SEQUENCE loja.seq_avulsa RESTART WITH 40;
+CREATE SEQUENCE loja.seq_chamada;
+SELECT pg_catalog.setval('loja.seq_chamada', 739051826473905182);
 CREATE SEQUENCE loja.seq_protocolo;
 CREATE DOMAIN loja.protocolo AS bigint DEFAULT nextval('loja.seq_protocolo');
 CREATE DOMAIN loja.numero_base AS bigint;
 CREATE DOMAIN loja.numero_derivado AS loja.numero_base;
 ALTER DOMAIN loja.numero_base SET DEFAULT nextval('loja.seq_protocolo');
 CREATE TABLE loja.protocolos (numero loja.protocolo, proprio loja.protocolo DEFAULT 0, base loja.numero_base, derivado loja.numero_derivado);
+
+-- Uma sequence descendente e cíclica, com a faixa e o início próprios (o valor atual, outro, nunca é lido do esquema).
+CREATE SEQUENCE loja.seq_regressiva INCREMENT BY -5 MINVALUE -1000 MAXVALUE 500 START WITH 400 CYCLE;
+SELECT nextval('loja.seq_regressiva'), nextval('loja.seq_regressiva');
 
 -- No 18, um NOT NULL ainda não validado (a coluna tem NULL).
 DO $$
@@ -401,6 +409,29 @@ BEGIN
 END
 $$;
 
+-- As estatísticas, que guardam valores de linha e cuja definição nunca é lida: o alvo zero e um alvo qualquer numa coluna;
+-- uma estendida com alvo próprio sobre a coluna de alvo zero (o banco não a refaz), outra que só a cita numa expressão e uma de
+-- tabela estrangeira;
+-- estendidas sem expressão (em outro esquema, com um alvo qualquer), com coluna e expressão (o alvo zero, e o sentinela) e de
+-- uma expressão só; e índices de expressão: um não único, um com o alvo zero numa das duas expressões, um com um alvo
+-- qualquer e um de particionada, com o alvo zero só no índice da partição.
+ALTER TABLE loja.itens ALTER COLUMN produto SET STATISTICS 0;
+ALTER TABLE loja.itens ALTER COLUMN pedido SET STATISTICS 50;
+CREATE STATISTICS loja.est_itens (dependencies) ON produto, pedido FROM loja.itens;
+ALTER STATISTICS loja.est_itens SET STATISTICS 50;
+CREATE STATISTICS loja.est_itens_expressao ON (lower(produto)) FROM loja.itens;
+CREATE STATISTICS loja.est_externa (ndistinct) ON linha, tamanho FROM loja.externa;
+CREATE STATISTICS "Idioma""X".est_indexada (dependencies) ON a, b FROM loja.indexada;
+ALTER STATISTICS "Idioma""X".est_indexada SET STATISTICS 50;
+CREATE STATISTICS loja.est_indexada_expressao (ndistinct) ON a, (lower(email) || 'zqSENTINELAqz-estendida') FROM loja.indexada;
+ALTER STATISTICS loja.est_indexada_expressao SET STATISTICS 0;
+CREATE STATISTICS loja.est_indexada_so_expressao ON (a + b) FROM loja.indexada;
+CREATE INDEX ix_indexada_nao_unico ON loja.indexada (upper(apelido));
+ALTER INDEX loja.ix_indexada_expressoes ALTER COLUMN 2 SET STATISTICS 0;
+ALTER INDEX loja.ix_indexada_linha ALTER COLUMN 1 SET STATISTICS 50;
+CREATE INDEX ix_lotes_expressao ON loja.lotes ((id + parte));
+ALTER INDEX loja.lotes_1_expr_idx ALTER COLUMN 1 SET STATISTICS 0;
+
 -- Triggers em cada estado (habilitada, desabilitada, só de réplica, sempre) e uma de TRUNCATE.
 CREATE TABLE loja.disparos (id integer, valor text);
 CREATE TRIGGER tg_ligada BEFORE INSERT ON loja.disparos FOR EACH ROW EXECUTE FUNCTION loja.disparar();
@@ -468,6 +499,27 @@ CREATE MATERIALIZED VIEW loja.mv_ciclo_b AS SELECT id FROM loja.v_ciclo_a;
 CREATE VIEW loja.v_ciclo_b AS SELECT id FROM loja.mv_ciclo_b;
 CREATE MATERIALIZED VIEW loja.mv_ciclo_a AS SELECT id FROM loja.v_ciclo_b;
 CREATE OR REPLACE VIEW loja.v_ciclo_a AS SELECT id FROM loja.mv_ciclo_a;
+
+-- Uma materialized view com o que guarda estatística: duas colunas com o alvo zero (a ordem é a da view); estendidas sobre uma
+-- delas (com alvo próprio, em outro esquema), que só cita a outra numa expressão (com o sentinela) e sem nenhuma; e índices de
+-- expressão com o alvo zero (com o sentinela) e sem, ao lado de um sem expressão.
+CREATE MATERIALIZED VIEW loja.mv_estatisticas AS SELECT v.z, v.b, v.c, v.d FROM (VALUES (1, 2, 'x'::text, 4), (5, 6, 'y', 8)) AS v (z, b, c, d);
+ALTER MATERIALIZED VIEW loja.mv_estatisticas ALTER COLUMN c SET STATISTICS 0;
+ALTER MATERIALIZED VIEW loja.mv_estatisticas ALTER COLUMN b SET STATISTICS 50, ALTER COLUMN z SET STATISTICS 0;
+CREATE STATISTICS loja.est_visao_ligada (dependencies) ON b, d FROM loja.mv_estatisticas;
+CREATE STATISTICS loja.est_visao (ndistinct) ON b, (c || 'zqSENTINELAqz-visao-estendida') FROM loja.mv_estatisticas;
+CREATE STATISTICS "Idioma""X".est_visao (dependencies) ON z, d FROM loja.mv_estatisticas;
+ALTER STATISTICS "Idioma""X".est_visao SET STATISTICS 50;
+CREATE INDEX ix_visao_ligado ON loja.mv_estatisticas ((b + d));
+CREATE INDEX ix_visao_expressao ON loja.mv_estatisticas (b, (c || 'zqSENTINELAqz-visao-indice'));
+ALTER INDEX loja.ix_visao_expressao ALTER COLUMN 2 SET STATISTICS 0;
+CREATE INDEX ix_visao_simples ON loja.mv_estatisticas (b);
+
+-- Materialized views que leem tabela estrangeira, direto e, passando por uma view, uma particionada com partição
+-- estrangeira: criadas sem dado, e nunca lidas.
+CREATE MATERIALIZED VIEW loja.mv_estrangeira AS SELECT linha FROM loja.externa WITH NO DATA;
+CREATE VIEW loja.v_leituras AS SELECT valor FROM loja.leituras;
+CREATE MATERIALIZED VIEW loja.mv_estrangeira_por_visao AS SELECT count(*) AS total FROM loja.v_leituras WITH NO DATA;
 
 -- Uma tabela com valores repetidos, para o índice único CONCURRENTLY que falha (fica inválido): fora deste script, que roda
 -- numa transação (ServidorPostgreSql).
@@ -558,13 +610,17 @@ CREATE SEQUENCE loja.seq_alheia;
 ALTER SEQUENCE loja.seq_alheia OWNER TO incognito_outro;
 
 -- O leitor da origem: só leitura, nunca dono; com USAGE no esquema das colações, para medi-las. Na tabela de cima, só uma
--- coluna, e nenhuma na tabela sem colunas; e uma sequence que ele lê e não ajusta.
+-- coluna, e nenhuma na tabela sem colunas; duas sequences que ele lê e não ajusta, duas em que só tem USAGE (não
+-- lhes lê o valor atual) e uma com SELECT num esquema sem USAGE (nem essa).
 GRANT USAGE ON SCHEMA loja TO incognito_leitor;
 GRANT USAGE ON SCHEMA "Idioma""X" TO incognito_leitor;
 GRANT SELECT ON ALL TABLES IN SCHEMA loja TO incognito_leitor;
 REVOKE SELECT ON loja.parcial, loja.vazia FROM incognito_leitor;
 GRANT SELECT (id) ON loja.parcial TO incognito_leitor;
 GRANT USAGE, SELECT ON SEQUENCE loja.seq_avulsa TO incognito_leitor;
+GRANT SELECT ON SEQUENCE loja.seq_chamada TO incognito_leitor;
+GRANT USAGE ON SEQUENCE loja.seq_protocolo, loja.seq_regressiva TO incognito_leitor;
+GRANT SELECT ON SEQUENCE alheio.seq_do_dono TO incognito_leitor;
 
 -- Linhas com o sentinela e a estatística delas (pg_stats e pg_statistic_ext_data guardam valores reais das colunas: o
 -- texto repetido vai para os valores mais comuns e os curtos distintos, para o histograma; com uma linha só, nenhum dos

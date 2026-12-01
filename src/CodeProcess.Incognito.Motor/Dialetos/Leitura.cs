@@ -222,6 +222,82 @@ public abstract class SessaoLeitura : IAsyncDisposable
     }
 }
 
+/// <summary>Qual extremo de uma coluna.</summary>
+[Experimental(ContratoExperimental.Diagnostico)]
+public enum Extremo
+{
+    /// <summary>O maior valor.</summary>
+    Maior = 0,
+
+    /// <summary>O menor valor.</summary>
+    Menor = 1,
+}
+
+/// <summary>Um extremo pedido de uma coluna <c>Inteiro</c>.</summary>
+[Experimental(ContratoExperimental.Diagnostico)]
+public sealed class ExtremoDeColuna
+{
+    private readonly string _coluna = null!;
+    private readonly Extremo _extremo;
+    private readonly FaixaInteira _faixa = null!;
+
+    /// <summary>A coluna, como o catálogo a guarda.</summary>
+    public required string Coluna { get => _coluna; init => _coluna = Lista.Texto(value, nameof(Coluna)); }
+
+    /// <summary>O extremo.</summary>
+    public required Extremo Extremo
+    {
+        get => _extremo;
+        init => _extremo = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(Extremo), "Extremo desconhecido.");
+    }
+
+    /// <summary>
+    /// A faixa dos valores que contam, com as duas pontas: a de uma sequence, que só gera valores nela. Pode ser maior que a da
+    /// coluna.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">Nula.</exception>
+    /// <exception cref="ArgumentException">O mínimo acima do máximo.</exception>
+    public required FaixaInteira Faixa
+    {
+        get => _faixa;
+        init
+        {
+            ArgumentNullException.ThrowIfNull(value, nameof(Faixa));
+            _faixa = value.Minimo <= value.Maximo ? value : throw new ArgumentException("A faixa do extremo tem o mínimo acima do máximo.", nameof(Faixa));
+        }
+    }
+
+    /// <inheritdoc/>
+    public override string ToString() => $"{nameof(ExtremoDeColuna)} ({Extremo})";
+}
+
+/// <summary>Os extremos pedidos de uma tabela, lidos numa consulta só.</summary>
+[Experimental(ContratoExperimental.Diagnostico)]
+public sealed class PedidoExtremos
+{
+    private readonly NomeObjeto _tabela = null!;
+    private readonly IReadOnlyList<ExtremoDeColuna> _itens = [];
+
+    /// <summary>A tabela, como o catálogo a guarda; numa particionada, a raiz.</summary>
+    public required NomeObjeto Tabela { get => _tabela; init => _tabela = value ?? throw new ArgumentNullException(nameof(Tabela)); }
+
+    /// <summary>Os extremos, na ordem em que saem; ao menos um. A mesma coluna pode vir mais de uma vez.</summary>
+    /// <exception cref="ArgumentNullException">Lista nula ou com item nulo.</exception>
+    /// <exception cref="ArgumentException">Lista vazia.</exception>
+    public required IReadOnlyList<ExtremoDeColuna> Itens
+    {
+        get => _itens;
+        init
+        {
+            var copia = Lista.Copiar(value, nameof(Itens));
+            _itens = copia.Count > 0 ? copia : throw new ArgumentException("O pedido dos extremos de uma tabela tem ao menos um.", nameof(Itens));
+        }
+    }
+
+    /// <inheritdoc/>
+    public override string ToString() => $"{nameof(PedidoExtremos)} ({Itens.Count})";
+}
+
 /// <summary>
 /// Um leitor da sessão: uma conexão no instante da sessão. Leitores diferentes podem ser chamados em paralelo; o mesmo,
 /// nunca (a base recusa). Uma leitura que falha não inutiliza o leitor: a seguinte lê no mesmo instante.
@@ -235,6 +311,8 @@ public abstract class SessaoLeitura : IAsyncDisposable
 [Experimental(ContratoExperimental.Diagnostico)]
 public abstract class LeitorDaSessao
 {
+    private static readonly FaixaInteira _semLimite = new() { Minimo = long.MinValue, Maximo = long.MaxValue };
+
     private SessaoLeitura? _sessao;
     private int _ocupado;
 
@@ -250,6 +328,28 @@ public abstract class LeitorDaSessao
     public async Task<long?> LerMaiorValorAsync(ReferenciaColuna coluna, CancellationToken cancelamento)
     {
         ArgumentNullException.ThrowIfNull(coluna);
+        var pedido = new PedidoExtremos
+        {
+            Tabela = coluna.Tabela,
+            Itens = [new ExtremoDeColuna { Coluna = coluna.Coluna, Extremo = Extremo.Maior, Faixa = _semLimite }],
+        };
+        return (await LerExtremosAsync(pedido, cancelamento).ConfigureAwait(false))[0];
+    }
+
+    /// <summary>
+    /// Os extremos não nulos de colunas <c>Inteiro</c> de uma tabela, cada um na faixa dele, com as regras do maior valor (as
+    /// linhas que a cópia lê; a tabela como era no instante; a segurança por linha que falha em vez de filtrar), numa consulta
+    /// só; nos dois lados. A tabela com partição estrangeira é recusada: lê-la chegaria a outro servidor.
+    /// </summary>
+    /// <param name="pedido">A tabela e os extremos.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>Os extremos, na ordem do pedido; nulo onde nenhuma linha tem valor na faixa.</returns>
+    /// <exception cref="ArgumentNullException">Pedido nulo.</exception>
+    /// <exception cref="ObjectDisposedException">Sessão descartada.</exception>
+    /// <exception cref="InvalidOperationException">O leitor está em outra leitura, não é de uma sessão, ou o dialeto devolveu outra quantidade de extremos.</exception>
+    public async Task<IReadOnlyList<long?>> LerExtremosAsync(PedidoExtremos pedido, CancellationToken cancelamento)
+    {
+        ArgumentNullException.ThrowIfNull(pedido);
         var sessao = Volatile.Read(ref _sessao) ?? throw new InvalidOperationException("O leitor não é de uma sessão de leitura.");
         ObjectDisposedException.ThrowIf(sessao.Descartada, sessao);
         if (Interlocked.Exchange(ref _ocupado, 1) != 0)
@@ -259,7 +359,10 @@ public abstract class LeitorDaSessao
 
         try
         {
-            return await LerMaiorValorAsyncCore(coluna, cancelamento).ConfigureAwait(false);
+            var extremos = await LerExtremosAsyncCore(pedido, cancelamento).ConfigureAwait(false);
+            return extremos is not null && extremos.Count == pedido.Itens.Count
+                ? extremos
+                : throw new InvalidOperationException("O dialeto não devolveu um extremo por item do pedido.");
         }
         finally
         {
@@ -313,11 +416,11 @@ public abstract class LeitorDaSessao
         return leitura;
     }
 
-    /// <summary>A leitura do maior valor; nunca em paralelo neste leitor.</summary>
-    /// <param name="coluna">A tabela e a coluna.</param>
+    /// <summary>A leitura dos extremos de uma tabela; nunca em paralelo neste leitor.</summary>
+    /// <param name="pedido">A tabela e os extremos.</param>
     /// <param name="cancelamento">Cancela a leitura.</param>
-    /// <returns>O maior valor, ou nulo.</returns>
-    protected abstract Task<long?> LerMaiorValorAsyncCore(ReferenciaColuna coluna, CancellationToken cancelamento);
+    /// <returns>Um extremo por item, na ordem do pedido, ou nulo.</returns>
+    protected abstract Task<IReadOnlyList<long?>> LerExtremosAsyncCore(PedidoExtremos pedido, CancellationToken cancelamento);
 
     /// <summary>A abertura da leitura das linhas; nunca em paralelo neste leitor.</summary>
     /// <param name="pedido">O pedido, conferido.</param>

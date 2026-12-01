@@ -40,6 +40,19 @@ internal static class ComparadorDaCarga
     };
 
     /// <summary>
+    /// O que não se compara no esquema da origem: o que diz do que guarda estatística, porque a finalização só mexe no destino.
+    /// </summary>
+    internal static readonly IReadOnlySet<(Type Tipo, string Propriedade)> ExcluidasNaOrigem = new HashSet<(Type, string)>
+    {
+        (typeof(ColunaEsquema), nameof(ColunaEsquema.EstatisticasDesligadas)),
+        (typeof(TabelaEsquema), nameof(TabelaEsquema.EstatisticasEstendidas)),
+        (typeof(TabelaEsquema), nameof(TabelaEsquema.IndicesDeExpressao)),
+        (typeof(ObjetoResidual), nameof(ObjetoResidual.ColunasComEstatisticasDesligadas)),
+        (typeof(ObjetoResidual), nameof(ObjetoResidual.EstatisticasEstendidas)),
+        (typeof(ObjetoResidual), nameof(ObjetoResidual.IndicesDeExpressao)),
+    };
+
+    /// <summary>
     /// O que não se compara no esquema do destino: as chaves estrangeiras e se cada trigger está ligada, que o reparo de uma
     /// execução interrompida muda antes do replanejamento (as listas do diário saem do plano refeito); e os objetos do esquema
     /// reservado, que o <c>preparar-destino</c> cria depois de um <c>planejar</c> sem o diário (a montagem refeita recusa o
@@ -112,6 +125,7 @@ internal static class ComparadorDaCarga
         private readonly HashSet<string> _locais = new(StringComparer.Ordinal);
         private readonly HashSet<(Type, string)> _lidas = [];
         private string _lado = "";
+        private bool _naOrigem;
         private bool _noDestino;
         private NomeTabela? _unidade;
 
@@ -246,28 +260,29 @@ internal static class ComparadorDaCarga
             texto.Append(tipo.Name).Append('(');
             foreach (var propriedade in Propriedades(tipo))
             {
-                if (ExcluidasSempre.Contains((tipo, propriedade.Name)) || (_noDestino && ExcluidasNoDestino.Contains((tipo, propriedade.Name))))
+                var par = (tipo, propriedade.Name);
+                if (ExcluidasSempre.Contains(par) || (_naOrigem && ExcluidasNaOrigem.Contains(par)) || (_noDestino && ExcluidasNoDestino.Contains(par)))
                 {
                     continue;
                 }
 
-                _lidas.Add((tipo, propriedade.Name));
-                var (lado, noDestino) = (_lado, _noDestino);
+                _lidas.Add(par);
+                var (lado, naOrigem, noDestino) = (_lado, _naOrigem, _noDestino);
                 if (valor is DadosDeExecucao)
                 {
-                    // Cada banco com o seu lado: o destino tem exclusões próprias.
-                    (_lado, _noDestino) = propriedade.Name switch
+                    // Cada banco com o seu lado e as exclusões dele.
+                    (_lado, _naOrigem, _noDestino) = propriedade.Name switch
                     {
-                        nameof(DadosDeExecucao.Origem) => ("da origem", false),
-                        nameof(DadosDeExecucao.Destino) => ("do destino", true),
-                        _ => (_lado, _noDestino),
+                        nameof(DadosDeExecucao.Origem) => ("da origem", true, false),
+                        nameof(DadosDeExecucao.Destino) => ("do destino", false, true),
+                        _ => (_lado, _naOrigem, _noDestino),
                     };
                 }
 
                 texto.Append(propriedade.Name).Append('=');
                 Valor(propriedade.GetValue(valor), texto, nivel);
                 texto.Append(';');
-                (_lado, _noDestino) = (lado, noDestino);
+                (_lado, _naOrigem, _noDestino) = (lado, naOrigem, noDestino);
             }
 
             texto.Append(')');

@@ -17,8 +17,8 @@ namespace CodeProcess.Incognito.Testes.Motor.Planejamento;
 /// Nulo nunca aprova: toda propriedade anulável do modelo do esquema e da identidade está em exatamente uma de quatro
 /// listas. Com consumidor, o cenário em que o <c>planejar</c> a lê, e o item (código, tabela, coluna e objeto) que o nulo
 /// produz e o valor otimista não; isenta, sem consumidor no <c>planejar</c>, com o motivo e a tarefa dona; nulo estrutural,
-/// em que o nulo quer dizer ausência, com a frase do XML que o define; pendente, vazia. Um campo novo entra aqui sozinho, pela
-/// reflexão, e quebra o teste enquanto não estiver numa lista.
+/// em que o nulo quer dizer ausência, com a frase do XML que o define; pendente, só os da lista exata de um PR que ainda não
+/// tem o consumidor. Um campo novo entra aqui sozinho, pela reflexão, e quebra o teste enquanto não estiver numa lista.
 /// </summary>
 public sealed class NuloNuncaAprovaTestes
 {
@@ -103,8 +103,39 @@ public sealed class NuloNuncaAprovaTestes
         ["TabelaEsquema.Pai"] = "A particionada de uma partição, ou a mãe de uma herdeira; nulo nas outras",
     };
 
-    // (d) Pendentes: o consumidor chega num PR posterior. Vazia no último PR do planejar.
-    private static readonly Dictionary<string, string> _pendentes = new(StringComparer.Ordinal);
+    // (d) Pendentes: o consumidor chega num PR posterior, com o motivo e o dono. Vazia no último PR que os consome.
+    private static readonly Dictionary<string, string> _pendentes = new(StringComparer.Ordinal)
+    {
+        ["ColunaEsquema.EstatisticasDesligadas"] = "a política das estatísticas que o banco não refaz (INC-039 PR 3)",
+        ["EstatisticaEstendida.Desligada"] = "a política das estatísticas que o banco não refaz (INC-039 PR 3)",
+        ["EstatisticaEstendida.TemExpressao"] = "a estendida que não se recria (INC-039 PR 3)",
+        ["IndiceDeExpressao.Desligada"] = "a política das estatísticas que o banco não refaz (INC-039 PR 3)",
+        ["ObjetoResidual.ColunasComEstatisticasDesligadas"] = "a política das estatísticas que o banco não refaz (INC-039 PR 3)",
+        ["ObjetoResidual.EstatisticasEstendidas"] = "a política das estatísticas que o banco não refaz (INC-039 PR 3)",
+        ["ObjetoResidual.IndicesDeExpressao"] = "a política das estatísticas que o banco não refaz (INC-039 PR 3)",
+        ["ObjetoResidual.LeTabelaEstrangeira"] = "a recusa da view que traria de volta o dado de fora do banco (INC-039 PR 3)",
+        ["PermissoesResidual.PodeAtualizarEstatisticas"] = "a atualização das estatísticas da materialized view (INC-039 PR 3)",
+        ["PermissoesSequence.PodeLerUltimoValor"] = "o valor atual da sequence, na origem e no destino (INC-039 PR 3)",
+        ["PermissoesTabela.PodeAtualizarEstatisticas"] = "a atualização das estatísticas da tabela (INC-039 PR 3)",
+        ["SequenceEsquema.Ciclica"] = "o ajuste da sequence depois da carga (INC-039 PR 3)",
+        ["SequenceEsquema.Incremento"] = "o ajuste da sequence depois da carga (INC-039 PR 3)",
+        ["SequenceEsquema.Inicio"] = "o ajuste da sequence depois da carga (INC-039 PR 3)",
+        ["SequenceEsquema.Maximo"] = "o ajuste da sequence depois da carga (INC-039 PR 3)",
+        ["SequenceEsquema.Minimo"] = "o ajuste da sequence depois da carga (INC-039 PR 3)",
+        ["TabelaEsquema.EstatisticasEstendidas"] = "a política das estatísticas que o banco não refaz (INC-039 PR 3)",
+        ["TabelaEsquema.IndicesDeExpressao"] = "a política das estatísticas que o banco não refaz (INC-039 PR 3)",
+    };
+
+    // Os pendentes que este PR declara, escritos à parte: um campo novo não entra em silêncio na lista de cima, e o INC-039
+    // PR 3, com os consumidores, devolve o Assert.Empty.
+    private static readonly string[] _pendentesDeclarados =
+    [
+        "ColunaEsquema.EstatisticasDesligadas", "EstatisticaEstendida.Desligada", "EstatisticaEstendida.TemExpressao", "IndiceDeExpressao.Desligada",
+        "TabelaEsquema.EstatisticasEstendidas", "TabelaEsquema.IndicesDeExpressao",
+        "ObjetoResidual.ColunasComEstatisticasDesligadas", "ObjetoResidual.EstatisticasEstendidas", "ObjetoResidual.IndicesDeExpressao", "ObjetoResidual.LeTabelaEstrangeira",
+        "PermissoesResidual.PodeAtualizarEstatisticas", "PermissoesSequence.PodeLerUltimoValor", "PermissoesTabela.PodeAtualizarEstatisticas",
+        "SequenceEsquema.Ciclica", "SequenceEsquema.Incremento", "SequenceEsquema.Inicio", "SequenceEsquema.Maximo", "SequenceEsquema.Minimo",
+    ];
 
     private static string ValorTratado => "tabelas:\n  loja.clientes:\n    colunas:\n      valor: { transformador: exemplo.decimal@1 }\n";
 
@@ -117,7 +148,7 @@ public sealed class NuloNuncaAprovaTestes
     {
         var listas = _comConsumidor.Keys.Concat(_isentos.Keys).Concat(_estruturais.Keys).Concat(_pendentes.Keys).ToList();
 
-        Assert.Empty(_pendentes);
+        Assert.Equal(_pendentesDeclarados.Order(StringComparer.Ordinal), _pendentes.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(Anulaveis(), listas.Order(StringComparer.Ordinal));
         Assert.Equal(listas.Count, listas.Distinct(StringComparer.Ordinal).Count());
     }

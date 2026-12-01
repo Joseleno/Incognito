@@ -37,6 +37,9 @@ public sealed class ConsistenciaDoEsquemaTestes
         [Defeito.ElementoDeColunaInexistente] = true,
         [Defeito.ElementoDeExpressaoSemReferencias] = false,
         [Defeito.ElementoTextoSemColacao] = false,
+        [Defeito.EstatisticasEmObjetosGrandes] = true,
+        [Defeito.EstendidaDaVisaoRepetida] = true,
+        [Defeito.EstendidaRepetida] = true,
         [Defeito.ExclusaoForaDeOrdem] = false,
         [Defeito.ExclusaoQueNaoCobreAPrimaria] = false,
         [Defeito.ExpressoesSemElementoDeExpressao] = true,
@@ -49,10 +52,13 @@ public sealed class ConsistenciaDoEsquemaTestes
         [Defeito.GeradaSemReferencias] = false,
         [Defeito.HerancaSemMae] = true,
         [Defeito.IndicePrimarioDivergenteDaChave] = true,
+        [Defeito.IndiceDeExpressaoRepetido] = true,
         [Defeito.InteiroSemFaixa] = false,
         [Defeito.LimiteEmPontosSemCodificacao] = true,
         [Defeito.MaeDeTipoErrado] = true,
         [Defeito.ObjetosGrandesComMarcas] = true,
+        [Defeito.ObjetosGrandesComEstatisticas] = true,
+        [Defeito.ObjetosGrandesComTabelaEstrangeira] = true,
         [Defeito.OutroPaiForaDoEsquema] = true,
         [Defeito.ParticaoSemPai] = true,
         [Defeito.PrecisaoForaDeDecimal] = true,
@@ -62,6 +68,8 @@ public sealed class ConsistenciaDoEsquemaTestes
         [Defeito.ReferenciasForaDeOrdem] = false,
         [Defeito.ReferenciasSemGeracao] = true,
         [Defeito.SequenceComColunaRepetida] = true,
+        [Defeito.SequenceComFaixaInvertida] = true,
+        [Defeito.SequenceComInicioForaDaFaixa] = true,
         [Defeito.TabelaDuplicada] = true,
         [Defeito.TemporalSemHistorico] = true,
         [Defeito.TextoSemColacao] = false,
@@ -122,6 +130,15 @@ public sealed class ConsistenciaDoEsquemaTestes
         { "índice com coluna que não existe", "índice uq_sumida de loja.clientes com o elemento sumida, coluna que não existe" },
         { "residual casado por nome e tipo", "permissões do objeto residual loja.resumo (VisaoMaterializada) lidas 0 vezes" },
         { "permissão de tabela que não foi lida", "permissões de tabela loja.sumida, que não foi lida" },
+        { "tabela estrangeira fora de materialized view", "residual loja.resumo (VisaoIndexada) com dependências ou marcas de materialized view" },
+        { "coluna com estatísticas desligadas fora de materialized view", "residual loja.resumo (VisaoIndexada) com dependências ou marcas de materialized view" },
+        { "estendidas fora de materialized view", "residual loja.resumo (ObjetosGrandes) com dependências ou marcas de materialized view" },
+        { "índices de expressão fora de materialized view", "residual loja.resumo (VisaoIndexada) com dependências ou marcas de materialized view" },
+        { "coluna com estatísticas desligadas repetida", "coluna com estatísticas desligadas a do residual loja.resumo repetida" },
+        { "estendida de materialized view repetida", "estatística estendida apoio.est do residual loja.resumo repetida" },
+        { "índice de expressão de materialized view repetido", "índice de expressão ix_expressao do residual loja.resumo repetido" },
+        { "estatísticas fora de materialized view", "permissões do objeto residual loja.grandes (ObjetosGrandes) com estatísticas fora de materialized view" },
+        { "estatísticas em view indexada", "permissões do objeto residual loja.grandes (VisaoIndexada) com estatísticas fora de materialized view" },
         { "permissão de tabela repetida", "permissões da tabela loja.pedidos lidas 2 vezes" },
         { "colação padrão com marca nula", "colação padrão do banco determinística com marca que não é falsa" },
         { "sequence repetida", "objeto loja.clientes_id_seq repetido" },
@@ -130,8 +147,13 @@ public sealed class ConsistenciaDoEsquemaTestes
         { "CHECK repetido", "CHECK ck_id de loja.clientes repetido" },
         { "exclusão repetida", "exclusão ex_id de loja.clientes repetida" },
         { "trigger repetida", "trigger tg_clientes de loja.clientes repetida" },
+        { "estatística estendida repetida", "estatística estendida apoio.est de loja.clientes repetida" },
+        { "índice de expressão repetido", "índice de expressão ix_expressao de loja.clientes repetido" },
         { "FK com coluna que não existe", "chave fk_pedidos_clientes de loja.pedidos com coluna que não existe" },
         { "sequence com coluna que não existe", "sequence loja.clientes_id_seq usada pela coluna loja.clientes.sumida, que não existe" },
+        { "sequence com mínimo acima do máximo", "sequence loja.clientes_id_seq com o mínimo acima do máximo" },
+        { "sequence que começa abaixo da faixa", "sequence loja.clientes_id_seq com o início fora da faixa" },
+        { "sequence que começa acima da faixa", "sequence loja.clientes_id_seq com o início fora da faixa" },
         { "residual que depende dele mesmo", "residual loja.resumo depende dele mesmo" },
         { "exclusão com coluna que não existe", "exclusão ex_sumida de loja.clientes citando sumida, coluna que não existe" },
         { "CHECK com coluna que não existe", "CHECK ck_sumida de loja.clientes citando sumida, coluna que não existe" },
@@ -172,6 +194,15 @@ public sealed class ConsistenciaDoEsquemaTestes
             "índice com coluna que não existe" => Trocar(Coerente(), "clientes", tabela => BancoFalso.Clonar(tabela, (nameof(TabelaEsquema.IndicesUnicos), tabela.IndicesUnicos.Append(new IndiceUnico { Nome = "uq_sumida", Primario = false, Elementos = [new ElementoIndice { Coluna = "sumida" }], NulosDistintos = true }).ToArray()))),
             "residual casado por nome e tipo" => ComResidualDeOutroTipo(),
             "permissão de tabela que não foi lida" => ComPermissoes(acesso => acesso.Tabelas.Append(BancoFalso.Clonar(acesso.Tabelas[0], (nameof(PermissoesTabela.Tabela), Nome("sumida"))))),
+            "tabela estrangeira fora de materialized view" => ComResiduais(new ObjetoResidual { Nome = Nome("resumo"), Tipo = TipoObjetoResidual.VisaoIndexada, LeTabelaEstrangeira = false }),
+            "coluna com estatísticas desligadas fora de materialized view" => ComResiduais(new ObjetoResidual { Nome = Nome("resumo"), Tipo = TipoObjetoResidual.VisaoIndexada, ColunasComEstatisticasDesligadas = [] }),
+            "estendidas fora de materialized view" => ComResiduais(new ObjetoResidual { Nome = Nome("resumo"), Tipo = TipoObjetoResidual.ObjetosGrandes, EstatisticasEstendidas = [] }),
+            "índices de expressão fora de materialized view" => ComResiduais(new ObjetoResidual { Nome = Nome("resumo"), Tipo = TipoObjetoResidual.VisaoIndexada, IndicesDeExpressao = [] }),
+            "coluna com estatísticas desligadas repetida" => ComResiduais(BancoFalso.Clonar(Resumo(), (nameof(ObjetoResidual.ColunasComEstatisticasDesligadas), (string[])["a", "b", "a"]))),
+            "estendida de materialized view repetida" => ComResiduais(BancoFalso.Clonar(Resumo(), (nameof(ObjetoResidual.EstatisticasEstendidas), (EstatisticaEstendida[])[Estendida("apoio", "est"), Estendida("loja", "est"), Estendida("apoio", "est")]))),
+            "índice de expressão de materialized view repetido" => ComResiduais(BancoFalso.Clonar(Resumo(), (nameof(ObjetoResidual.IndicesDeExpressao), (IndiceDeExpressao[])[new() { Nome = "ix_expressao" }, new() { Nome = "ix_expressao" }]))),
+            "estatísticas fora de materialized view" => ComEstatisticas(TipoObjetoResidual.ObjetosGrandes, true),
+            "estatísticas em view indexada" => ComEstatisticas(TipoObjetoResidual.VisaoIndexada, false),
             "permissão de tabela repetida" => ComPermissoes(acesso => acesso.Tabelas.Append(acesso.Tabelas[1])),
             "colação padrão com marca nula" => BancoFalso.Clonar(Coerente(), (nameof(EsquemaBanco.Propriedades), BancoFalso.Clonar(Coerente().Propriedades!, (nameof(PropriedadesBanco.Colacao), BancoFalso.Clonar(Padrao, (nameof(ColacaoEsquema.IgnoraCaixa), null)))))),
             "sequence repetida" => BancoFalso.Clonar(Coerente(), (nameof(EsquemaBanco.Sequences), (SequenceEsquema[])[Coerente().Sequences[0], Coerente().Sequences[0]])),
@@ -180,8 +211,13 @@ public sealed class ConsistenciaDoEsquemaTestes
             "CHECK repetido" => NaTabela(nameof(TabelaEsquema.RestricoesCheck), (RestricaoCheck[])[Check("ck_id", _doId), Check("ck_id", _doId)]),
             "exclusão repetida" => NaTabela(nameof(TabelaEsquema.RestricoesExclusao), (RestricaoExclusao[])[new() { Nome = "ex_id", Referencias = _doId }, new() { Nome = "ex_id", Referencias = _doId }]),
             "trigger repetida" => NaTabela(nameof(TabelaEsquema.Triggers), (TriggerEsquema[])[Trigger(herdada: false), Trigger(herdada: false)]),
+            "estatística estendida repetida" => NaTabela(nameof(TabelaEsquema.EstatisticasEstendidas), (EstatisticaEstendida[])[Estendida("apoio", "est"), Estendida("loja", "est"), Estendida("apoio", "est")]),
+            "índice de expressão repetido" => NaTabela(nameof(TabelaEsquema.IndicesDeExpressao), (IndiceDeExpressao[])[new() { Nome = "ix_expressao" }, new() { Nome = "ix_expressao" }]),
             "FK com coluna que não existe" => Trocar(Coerente(), "pedidos", tabela => BancoFalso.Clonar(tabela, (nameof(TabelaEsquema.ChavesEstrangeiras), (ChaveEstrangeira[])[BancoFalso.Clonar(tabela.ChavesEstrangeiras[0], (nameof(ChaveEstrangeira.Colunas), (string[])["sumida"]))]))),
             "sequence com coluna que não existe" => BancoFalso.Clonar(Coerente(), (nameof(EsquemaBanco.Sequences), (SequenceEsquema[])[BancoFalso.Clonar(Coerente().Sequences[0], (nameof(SequenceEsquema.Colunas), (ReferenciaColuna[])[new ReferenciaColuna(Nome("clientes"), "sumida")]))])),
+            "sequence com mínimo acima do máximo" => ComDefinicao(minimo: 10, maximo: 9, inicio: null),
+            "sequence que começa abaixo da faixa" => ComDefinicao(minimo: 10, maximo: 20, inicio: 9),
+            "sequence que começa acima da faixa" => ComDefinicao(minimo: 10, maximo: 20, inicio: 21),
             "residual que depende dele mesmo" => ComResiduais(BancoFalso.Clonar(Resumo(), (nameof(ObjetoResidual.DependeDe), (NomeObjeto[])[Nome("resumo")]))),
             "exclusão com coluna que não existe" => NaTabela(nameof(TabelaEsquema.RestricoesExclusao), (RestricaoExclusao[])[new() { Nome = "ex_sumida", Referencias = _sumida }]),
             "CHECK com coluna que não existe" => NaTabela(nameof(TabelaEsquema.RestricoesCheck), (RestricaoCheck[])[Check("ck_sumida", _sumida)]),
@@ -202,6 +238,34 @@ public sealed class ConsistenciaDoEsquemaTestes
 
         Assert.Contains(problema, ConsistenciaDoEsquema.Problemas(esquema));
     }
+
+    [Theory]
+    [InlineData(10L, 20L, 10L)]
+    [InlineData(10L, 20L, 20L)]
+    [InlineData(7L, 7L, 7L)]
+    [InlineData(null, 5L, 9L)]
+    [InlineData(5L, null, 1L)]
+    [InlineData(10L, 20L, null)]
+    [InlineData(null, null, null)]
+    public void A_definicao_da_sequence_no_limite_ou_nao_informada_nunca_recusa(long? minimo, long? maximo, long? inicio) =>
+        Assert.Empty(ConsistenciaDoEsquema.Problemas(ComDefinicao(minimo, maximo, inicio)));
+
+    [Fact]
+    public void A_estendida_e_casada_pelo_objeto_e_a_lista_nao_informada_nunca_recusa()
+    {
+        // "a.b"."c" e "a"."b.c" escrevem o mesmo texto e são objetos diferentes.
+        Assert.Empty(ConsistenciaDoEsquema.Problemas(NaTabela(nameof(TabelaEsquema.EstatisticasEstendidas), (EstatisticaEstendida[])[Estendida("a", "b.c"), Estendida("a.b", "c")])));
+        Assert.Empty(ConsistenciaDoEsquema.Problemas(NaTabela(nameof(TabelaEsquema.EstatisticasEstendidas), null)));
+        Assert.Empty(ConsistenciaDoEsquema.Problemas(NaTabela(nameof(TabelaEsquema.IndicesDeExpressao), null)));
+    }
+
+    [Theory]
+    [InlineData(TipoObjetoResidual.VisaoMaterializada, true)]
+    [InlineData(TipoObjetoResidual.VisaoMaterializada, false)]
+    [InlineData(TipoObjetoResidual.VisaoMaterializada, null)]
+    [InlineData(TipoObjetoResidual.ObjetosGrandes, null)]
+    public void As_estatisticas_da_materialized_view_e_a_falta_de_resposta_nunca_recusam(TipoObjetoResidual tipo, bool? resposta) =>
+        Assert.Empty(ConsistenciaDoEsquema.Problemas(ComEstatisticas(tipo, resposta)));
 
     [Fact]
     public void A_presenca_nunca_recusa_no_motor()
@@ -269,12 +333,20 @@ public sealed class ConsistenciaDoEsquemaTestes
         Assert.Contains("coluna loja.clientes.id\\u202E\\u000A com faixa vazia", ConsistenciaDoEsquema.Problemas(esquema));
     }
 
+    private static EsquemaBanco ComDefinicao(long? minimo, long? maximo, long? inicio) => BancoFalso.Clonar(
+        Coerente(),
+        (nameof(EsquemaBanco.Sequences), (SequenceEsquema[])[BancoFalso.Clonar(
+            Coerente().Sequences[0],
+            (nameof(SequenceEsquema.Minimo), minimo), (nameof(SequenceEsquema.Maximo), maximo), (nameof(SequenceEsquema.Inicio), inicio))]));
+
     private static EsquemaBanco NaTabela(string propriedade, object? valor) =>
         Trocar(Coerente(), "clientes", tabela => BancoFalso.Clonar(tabela, (propriedade, valor)));
 
     private static IndiceUnico UnicoDoCpf() => new() { Nome = "uq_cpf", Primario = false, Elementos = [new ElementoIndice { Coluna = "cpf", Colacao = Padrao }], NulosDistintos = true };
 
     private static RestricaoCheck Check(string nome, ReferenciasDaExpressao referencias) => new() { Nome = nome, Referencias = referencias, Imposta = true };
+
+    private static EstatisticaEstendida Estendida(string esquema, string nome) => new() { Nome = new NomeObjeto(esquema, nome) };
 
     private static TriggerEsquema Trigger(bool herdada) => new() { Nome = "tg_clientes", Ligada = true, Herdada = herdada };
 
@@ -284,6 +356,13 @@ public sealed class ConsistenciaDoEsquemaTestes
     {
         var coerente = Coerente();
         return BancoFalso.Clonar(coerente, (nameof(EsquemaBanco.ObjetosResiduais), residuais), (nameof(EsquemaBanco.Acesso), Acesso(coerente.Tabelas, coerente.Sequences, residuais.DistinctBy(residual => residual.Nome))));
+    }
+
+    private static EsquemaBanco ComEstatisticas(TipoObjetoResidual tipo, bool? resposta)
+    {
+        var esquema = ComResiduais(new ObjetoResidual { Nome = Nome("grandes"), Tipo = tipo });
+        var residuais = esquema.Acesso!.Residuais.Select(permissoes => BancoFalso.Clonar(permissoes, (nameof(PermissoesResidual.PodeAtualizarEstatisticas), resposta))).ToArray();
+        return BancoFalso.Clonar(esquema, (nameof(EsquemaBanco.Acesso), BancoFalso.Clonar(esquema.Acesso!, (nameof(AcessoLido.Residuais), residuais))));
     }
 
     private static EsquemaBanco ComPermissoes(Func<AcessoLido, IEnumerable<PermissoesTabela>> tabelas)

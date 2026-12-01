@@ -161,4 +161,13 @@ internal static class CodigosPostgreSql
     /// estrangeira (o esvaziamento e a gravação chegariam a outro banco), ou com uma coluna gerada na lista.
     /// </summary>
     internal const string TabelaNaoAceitaGravacao = "INC3142";
+
+    /// <summary>O login não lê o valor atual de uma sequence, ou ela não se lê na réplica (<c>UNLOGGED</c>).</summary>
+    internal const string SequenceNaoLida = "INC3143";
+
+    /// <summary>A sequence pedida não existe, ou o nome é de outro tipo de objeto.</summary>
+    internal const string SequenceInexistente = "INC3145";
+
+    /// <summary>A tabela do maior ou do menor valor tem partição estrangeira: a leitura chegaria a outro servidor.</summary>
+    internal const string ParticaoEstrangeiraNaLeitura = "INC3154";
 }

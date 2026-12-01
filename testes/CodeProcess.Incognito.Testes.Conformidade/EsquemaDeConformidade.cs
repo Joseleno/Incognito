@@ -100,6 +100,12 @@ public sealed class EsquemaDeConformidade
     public required MaioresValoresEsperados MaioresValores { get; init; }
 
     /// <summary>
+    /// O valor atual das sequences da origem, lido pelo leitor: de uma já chamada e de uma que recomeçou (o valor ainda não saiu
+    /// dela), que ele lê; e as que fazem a leitura falhar.
+    /// </summary>
+    public required Caso<UltimosValoresEsperados> UltimosValores { get; init; }
+
+    /// <summary>
     /// As tabelas do destino para a existência de linhas, como a cópia lê: uma com linha, uma vazia, a raiz de uma
     /// particionada com linhas só nas partições (tem), a mãe de herança clássica com linha só na herdeira (não tem) e uma
     /// tabela com a segurança por linha forçada para o dono (a leitura falha, nunca esconde linhas).
@@ -355,6 +361,12 @@ public sealed class TabelaInventariada
     /// <summary>As triggers de usuário.</summary>
     public IReadOnlyList<TriggerInventariada> Triggers { get; init; } = [];
 
+    /// <summary>As estatísticas estendidas (padrão: nenhuma; nulo: o dialeto não informa).</summary>
+    public IReadOnlyList<EstendidaInventariada>? EstatisticasEstendidas { get; init; } = [];
+
+    /// <summary>Os índices de expressão, únicos ou não (padrão: nenhum; nulo: o dialeto não informa).</summary>
+    public IReadOnlyList<IndiceDeExpressaoInventariado>? IndicesDeExpressao { get; init; } = [];
+
     /// <inheritdoc/>
     public override string ToString() => Nome.ToString();
 }
@@ -419,6 +431,9 @@ public sealed class ColunaInventariada
 
     /// <summary>Se uma restrição do tipo vale para a coluna.</summary>
     public bool? RestritaPeloTipo { get; init; }
+
+    /// <summary>Se a coluna está com o alvo de estatística zero.</summary>
+    public bool? EstatisticasDesligadas { get; init; }
 
     /// <inheritdoc/>
     public override string ToString() => Nome;
@@ -543,6 +558,18 @@ public sealed record ResidualInventariado(NomeObjeto Nome, TipoObjetoResidual Ti
 {
     /// <summary>As materialized views que ele lê, na ordem ordinal de esquema e nome.</summary>
     public IReadOnlyList<NomeObjeto> DependeDe { get; init; } = [];
+
+    /// <summary>Se lê tabela estrangeira (nulo fora de materialized view).</summary>
+    public bool? LeTabelaEstrangeira { get; init; }
+
+    /// <summary>As colunas com o alvo de estatística zero, na ordem da materialized view (nulo fora dela).</summary>
+    public IReadOnlyList<string>? ColunasComEstatisticasDesligadas { get; init; }
+
+    /// <summary>As estatísticas estendidas (nulo fora de materialized view).</summary>
+    public IReadOnlyList<EstendidaInventariada>? EstatisticasEstendidas { get; init; }
+
+    /// <summary>Os índices de expressão (nulo fora de materialized view).</summary>
+    public IReadOnlyList<IndiceDeExpressaoInventariado>? IndicesDeExpressao { get; init; }
 }
 
 /// <summary>Uma chave estrangeira do inventário.</summary>
@@ -643,6 +670,35 @@ public sealed record TriggerInventariada(string Nome, bool Ligada = true, bool H
     public override string ToString() => $"{(Ligada ? "ligada" : "desligada")}{(Herdada ? ", herdada" : "")}";
 }
 
+/// <summary>Uma estatística estendida do inventário.</summary>
+/// <param name="Nome">O nome, com o esquema dela.</param>
+/// <param name="Desligada">Se o banco não a refaz, pelo alvo dela ou de uma coluna dela (padrão: não).</param>
+/// <param name="TemExpressao">Se tem expressão (padrão: não).</param>
+public sealed record EstendidaInventariada(NomeObjeto Nome, bool? Desligada = false, bool? TemExpressao = false)
+{
+    /// <summary>A estatística lida, na forma da declaração.</summary>
+    /// <param name="estendida">A estatística lida.</param>
+    /// <returns>A projeção.</returns>
+    public static EstendidaInventariada De(EstatisticaEstendida estendida) => new(estendida.Nome, estendida.Desligada, estendida.TemExpressao);
+
+    /// <inheritdoc/>
+    public override string ToString() => $"{Nome} (desligada {Marcas.Texto(Desligada)}, com expressão {Marcas.Texto(TemExpressao)})";
+}
+
+/// <summary>Um índice de expressão do inventário.</summary>
+/// <param name="Nome">O nome.</param>
+/// <param name="Desligada">Se o banco não refaz a estatística de alguma expressão dele (padrão: não).</param>
+public sealed record IndiceDeExpressaoInventariado(string Nome, bool? Desligada = false)
+{
+    /// <summary>O índice lido, na forma da declaração.</summary>
+    /// <param name="indice">O índice lido.</param>
+    /// <returns>A projeção.</returns>
+    public static IndiceDeExpressaoInventariado De(IndiceDeExpressao indice) => new(indice.Nome, indice.Desligada);
+
+    /// <inheritdoc/>
+    public override string ToString() => $"{Nome} (desligada {Marcas.Texto(Desligada)})";
+}
+
 /// <summary>As permissões esperadas em cada lado.</summary>
 /// <param name="Origem">As do leitor da origem.</param>
 /// <param name="Destino">As do dono do destino.</param>
@@ -668,6 +724,18 @@ public sealed class LadoDoAcesso
 
     /// <summary>Os objetos residuais com outra resposta.</summary>
     public IReadOnlyDictionary<NomeObjeto, bool?> ExcecoesDosResiduais { get; init; } = new Dictionary<NomeObjeto, bool?>();
+
+    /// <summary>Se o login refaz as estatísticas de toda materialized view sem exceção (nos outros residuais, nunca há resposta).</summary>
+    public required bool? PodeAtualizarEstatisticas { get; init; }
+
+    /// <summary>As materialized views com outra resposta sobre as estatísticas.</summary>
+    public IReadOnlyDictionary<NomeObjeto, bool?> ExcecoesDasEstatisticas { get; init; } = new Dictionary<NomeObjeto, bool?>();
+
+    /// <summary>Se o login lê o valor atual de toda sequence sem exceção.</summary>
+    public required bool? PodeLerUltimoValor { get; init; }
+
+    /// <summary>As sequences com outra resposta sobre o valor atual.</summary>
+    public IReadOnlyDictionary<NomeObjeto, bool?> ExcecoesDosUltimosValores { get; init; } = new Dictionary<NomeObjeto, bool?>();
 
     /// <summary>Se o login ajusta toda sequence sem exceção.</summary>
     public required bool? PodeAjustar { get; init; }
@@ -707,6 +775,9 @@ public sealed record PermissoesTabelaEsperadas(
     /// <summary>As colunas que o login não lê, na ordem da tabela.</summary>
     public IReadOnlyList<string> ColunasSemLeitura { get; init; } = [];
 
+    /// <summary>Se refaz as estatísticas.</summary>
+    public bool? PodeAtualizarEstatisticas { get; init; }
+
     /// <summary>Se as duas dizem o mesmo: as marcas e as colunas sem leitura, na ordem.</summary>
     /// <param name="outra">As outras permissões.</param>
     /// <returns>Se são iguais.</returns>
@@ -722,13 +793,14 @@ public sealed record PermissoesTabelaEsperadas(
         tabela.LeituraFiltradaPorLinha, tabela.EscritaRestritaPorLinha)
     {
         ColunasSemLeitura = tabela.ColunasSemLeitura,
+        PodeAtualizarEstatisticas = tabela.PodeAtualizarEstatisticas,
     };
 
     /// <inheritdoc/>
     public override string ToString() =>
         $"lê {Marcas.Texto(PodeLer)} (sem leitura [{string.Join(", ", ColunasSemLeitura)}]), insere {Marcas.Texto(PodeInserir)}, identidade {Marcas.Texto(PodeGravarIdentidade)}, "
         + $"esvazia {Marcas.Texto(PodeEsvaziar)}, referencia {Marcas.Texto(PodeReferenciar)}, restrições {Marcas.Texto(PodeAlterarRestricoes)}, triggers {Marcas.Texto(PodeDesligarTriggers)}, "
-        + $"leitura por linha {Marcas.Texto(LeituraFiltradaPorLinha)}, escrita por linha {Marcas.Texto(EscritaRestritaPorLinha)}";
+        + $"leitura por linha {Marcas.Texto(LeituraFiltradaPorLinha)}, escrita por linha {Marcas.Texto(EscritaRestritaPorLinha)}, estatísticas {Marcas.Texto(PodeAtualizarEstatisticas)}";
 }
 
 /// <summary>O transporte de uma conexão.</summary>
@@ -765,7 +837,25 @@ public sealed record Hierarquia(NomeObjeto Pai, IReadOnlyList<NomeObjeto> Filhas
 /// <summary>Uma sequence e as colunas que a usam.</summary>
 /// <param name="Nome">A sequence.</param>
 /// <param name="Colunas">As colunas, em qualquer ordem.</param>
-public sealed record SequenceEsperada(NomeObjeto Nome, IReadOnlyList<ReferenciaColuna> Colunas);
+public sealed record SequenceEsperada(NomeObjeto Nome, IReadOnlyList<ReferenciaColuna> Colunas)
+{
+    // A definição dela, sem padrão aqui (o de cada banco fica na fixture dele): nulo diz que o dialeto não informa.
+
+    /// <summary>O incremento.</summary>
+    public long? Incremento { get; init; }
+
+    /// <summary>O menor valor.</summary>
+    public long? Minimo { get; init; }
+
+    /// <summary>O maior valor.</summary>
+    public long? Maximo { get; init; }
+
+    /// <summary>O valor em que começa.</summary>
+    public long? Inicio { get; init; }
+
+    /// <summary>Se recomeça pela outra ponta da faixa.</summary>
+    public bool? Ciclica { get; init; }
+}
 
 /// <summary>Uma coluna gerada.</summary>
 /// <param name="Coluna">A coluna.</param>
@@ -801,7 +891,32 @@ public sealed record NomeComparado(string Escrito, bool EntreAspas, string DoCat
 /// <summary>O maior valor que a leitura agregada da origem devolve para uma coluna; nulo quando nenhuma linha tem valor.</summary>
 /// <param name="Coluna">A coluna inteira.</param>
 /// <param name="Valor">O maior valor.</param>
-public sealed record MaiorValorEsperado(ReferenciaColuna Coluna, long? Valor);
+public sealed record MaiorValorEsperado(ReferenciaColuna Coluna, long? Valor)
+{
+    /// <summary>O menor valor da coluna, nas mesmas linhas.</summary>
+    public required long? Menor { get; init; }
+}
+
+/// <summary>Os casos do valor atual das sequences (<see cref="EsquemaDeConformidade.UltimosValores"/>).</summary>
+public sealed class UltimosValoresEsperados
+{
+    /// <summary>Uma sequence já chamada; o valor é um número que não aparece em mais nada.</summary>
+    public required UltimoValorEsperado Chamada { get; init; }
+
+    /// <summary>Uma sequence que recomeçou de um valor que ainda não saiu dela.</summary>
+    public required UltimoValorEsperado Recomecada { get; init; }
+
+    /// <summary>Uma sequence que o leitor não lê.</summary>
+    public required NomeObjeto SemPermissao { get; init; }
+
+    /// <summary>Uma tabela, que não é sequence.</summary>
+    public required NomeObjeto Tabela { get; init; }
+}
+
+/// <summary>O valor atual esperado de uma sequence.</summary>
+/// <param name="Sequence">A sequence.</param>
+/// <param name="Valor">O valor.</param>
+public sealed record UltimoValorEsperado(NomeObjeto Sequence, long Valor);
 
 /// <summary>Os casos do maior valor (<see cref="EsquemaDeConformidade.MaioresValores"/>).</summary>
 public sealed class MaioresValoresEsperados

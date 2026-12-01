@@ -193,5 +193,42 @@ internal sealed partial class DialetoProtegido
                 Volatile.Write(ref _ocupado, 0);
             }
         }
+
+        /// <summary>Os extremos de colunas inteiras de uma tabela, no instante da sessão.</summary>
+        /// <param name="pedido">A tabela e os extremos.</param>
+        /// <param name="cancelamento">Cancela a leitura.</param>
+        /// <returns>Os extremos, na ordem do pedido; nulo onde nenhuma linha tem valor na faixa.</returns>
+        /// <exception cref="InvalidOperationException">O leitor já está numa leitura (defeito do motor).</exception>
+        /// <exception cref="FalhaDialetoException">O dialeto falhou ou recusou a leitura, ou devolveu outra quantidade de extremos.</exception>
+        /// <exception cref="OperationCanceledException">Cancelado pelo chamador.</exception>
+        internal async Task<IReadOnlyList<long?>> LerExtremosAsync(PedidoExtremos pedido, CancellationToken cancelamento)
+        {
+            ArgumentNullException.ThrowIfNull(pedido);
+            if (Interlocked.Exchange(ref _ocupado, 1) != 0)
+            {
+                throw new InvalidOperationException("O leitor da sessão já está numa leitura.");
+            }
+
+            const string Operacao = "ler os extremos das colunas de uma tabela na leitura";
+            long?[] extremos;
+            try
+            {
+                // A cópia, dentro do try: a lista é do dialeto, e enumerá-la roda código dele.
+                extremos = [.. await _leitor.LerExtremosAsync(pedido, cancelamento).ConfigureAwait(false)];
+            }
+            catch (Exception excecao)
+            {
+                throw TraduzirSemMensagem(excecao, _provedor, Operacao, _lado, cancelamento);
+            }
+            finally
+            {
+                Volatile.Write(ref _ocupado, 0);
+            }
+
+            // Fora da faixa pedida, o valor iria para uma sequence que não o gera.
+            return extremos.Length == pedido.Itens.Count && extremos.Zip(pedido.Itens).All(par => par.First is not { } valor || (valor >= par.Second.Faixa.Minimo && valor <= par.Second.Faixa.Maximo))
+                ? extremos
+                : throw new FalhaDialetoException(CodigosPlanejar.EsquemaIncoerente, $"O dialeto de {_provedor} devolveu um resultado que se contradiz ao {Operacao}{NoLado(_lado)}.");
+        }
     }
 }

@@ -134,6 +134,14 @@ public sealed class PermissoesTabela
     /// política, mesmo só de leitura; no SQL Server, uma política de bloqueio ligada recusa a linha barrada e falha a carga).
     /// </summary>
     public bool? EscritaRestritaPorLinha { get; init; }
+
+    /// <summary>
+    /// Se o login refaz as estatísticas da tabela (no PostgreSQL, <c>ANALYZE</c>, com <c>USAGE</c> no esquema: sendo dono do
+    /// banco ou da tabela ou, do 17 em diante, pelo privilégio <c>MAINTAIN</c>, que o dono da tabela tem enquanto não o tira de
+    /// si). Sem a permissão na tabela, o banco só avisa e a pula. Não alcança a partição nem a filha de outro dono: o
+    /// <c>planejar</c> confere em cada uma.
+    /// </summary>
+    public bool? PodeAtualizarEstatisticas { get; init; }
 }
 
 /// <summary>As permissões do login num objeto residual.</summary>
@@ -159,6 +167,13 @@ public sealed class PermissoesResidual
     /// privilégios ligado). Nulo: não informado ou o objeto sumiu, o pior caso.
     /// </summary>
     public bool? PodeLimpar { get; init; }
+
+    /// <summary>
+    /// Se o login refaz as estatísticas da materialized view, como em
+    /// <see cref="PermissoesTabela.PodeAtualizarEstatisticas"/>: o dono do banco as refaz e pode não atualizar a view. Nulo
+    /// fora de materialized view; nela, não informado ou o objeto sumiu, o pior caso.
+    /// </summary>
+    public bool? PodeAtualizarEstatisticas { get; init; }
 }
 
 /// <summary>As permissões do login numa sequence.</summary>
@@ -175,6 +190,12 @@ public sealed class PermissoesSequence
     /// sequence). Nulo: não informado ou a sequence sumiu, o pior caso.
     /// </summary>
     public bool? PodeAjustar { get; init; }
+
+    /// <summary>
+    /// Se o login lê o valor atual da sequence (no PostgreSQL, <c>SELECT</c> na sequence; o <c>USAGE</c> nela não basta, nem o
+    /// <c>UPDATE</c>). Nulo: não informado ou a sequence sumiu, o pior caso.
+    /// </summary>
+    public bool? PodeLerUltimoValor { get; init; }
 }
 
 /// <summary>Como a conexão chega ao servidor.</summary>

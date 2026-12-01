@@ -184,6 +184,8 @@ public sealed class TabelaEsquema
     private readonly IReadOnlyList<RestricaoCheck> _restricoesCheck = [];
     private readonly IReadOnlyList<RestricaoExclusao> _restricoesExclusao = [];
     private readonly IReadOnlyList<TriggerEsquema> _triggers = [];
+    private readonly IReadOnlyList<EstatisticaEstendida>? _estatisticasEstendidas;
+    private readonly IReadOnlyList<IndiceDeExpressao>? _indicesDeExpressao;
 
     /// <summary>O nome.</summary>
     public required NomeObjeto Nome { get => _nome; init => _nome = value ?? throw new ArgumentNullException(nameof(Nome)); }
@@ -283,6 +285,29 @@ public sealed class TabelaEsquema
 
     /// <summary>As triggers de usuário, em ordem ordinal de nome; vazia se não há, como em <see cref="IndicesUnicos"/>.</summary>
     public IReadOnlyList<TriggerEsquema> Triggers { get => _triggers; init => _triggers = Lista.Copiar(value, nameof(Triggers)); }
+
+    // Os objetos da tabela que guardam estatística própria, com valores de linha: só os nomes e as marcas.
+
+    /// <summary>
+    /// As estatísticas estendidas da tabela, em ordem ordinal de esquema e nome; vazia se não há. Nula: não informado, o pior
+    /// caso.
+    /// </summary>
+    public IReadOnlyList<EstatisticaEstendida>? EstatisticasEstendidas
+    {
+        get => _estatisticasEstendidas;
+        init => _estatisticasEstendidas = value is null ? null : Lista.Copiar(value, nameof(EstatisticasEstendidas));
+    }
+
+    /// <summary>
+    /// Os índices da tabela com expressão na chave, em ordem ordinal de nome, únicos ou não; vazia se não há. A estatística fica
+    /// no índice de cada tabela: numa partição, também os anexados ao índice da particionada, que não guarda nenhuma. Nula: não
+    /// informado, o pior caso.
+    /// </summary>
+    public IReadOnlyList<IndiceDeExpressao>? IndicesDeExpressao
+    {
+        get => _indicesDeExpressao;
+        init => _indicesDeExpressao = value is null ? null : Lista.Copiar(value, nameof(IndicesDeExpressao));
+    }
 }
 
 /// <summary>As colunas que decidem a partição: tratar uma delas pode mudar a linha de partição ou recusá-la.</summary>
@@ -476,6 +501,13 @@ public sealed class ColunaEsquema
     /// informado, o pior caso.
     /// </summary>
     public bool? RestritaPeloTipo { get; init; }
+
+    /// <summary>
+    /// Se a coluna está com o alvo de estatística zero: o banco não refaz a estatística dela, e a que já existe guarda o que
+    /// havia antes. O alvo padrão e qualquer outro são <c>false</c>, e não dizem da parte herdada que fica numa tabela que já
+    /// não tem filhas. Nulo: não informado, o pior caso.
+    /// </summary>
+    public bool? EstatisticasDesligadas { get; init; }
 }
 
 /// <summary>Uma chave estrangeira, do lado que referencia.</summary>
@@ -531,6 +563,7 @@ public sealed class SequenceEsquema
 {
     private readonly NomeObjeto _nome = null!;
     private readonly IReadOnlyList<ReferenciaColuna> _colunas = [];
+    private readonly long? _incremento;
 
     /// <summary>O nome.</summary>
     public required NomeObjeto Nome { get => _nome; init => _nome = value ?? throw new ArgumentNullException(nameof(Nome)); }
@@ -541,6 +574,33 @@ public sealed class SequenceEsquema
     /// (<c>nextval('s'::text)</c> no PostgreSQL) ou dentro de uma função chamada pelo default.
     /// </summary>
     public IReadOnlyList<ReferenciaColuna> Colunas { get => _colunas; init => _colunas = Lista.Copiar(value, nameof(Colunas)); }
+
+    // A definição da sequence, nunca o valor atual dela. A que o banco guarda fora de 64 bits (uma sequence decimal no SQL
+    // Server) fica sem resposta.
+
+    /// <summary>
+    /// O passo entre dois valores: negativo numa sequence descendente, nunca zero. Nulo: não informado, o pior caso.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Zero.</exception>
+    public long? Incremento
+    {
+        get => _incremento;
+        init => _incremento = value != 0 ? value : throw new ArgumentOutOfRangeException(nameof(Incremento), "O incremento da sequence não pode ser zero.");
+    }
+
+    /// <summary>O menor valor que ela gera. Nulo: não informado, o pior caso.</summary>
+    public long? Minimo { get; init; }
+
+    /// <summary>O maior valor que ela gera. Nulo: não informado, o pior caso.</summary>
+    public long? Maximo { get; init; }
+
+    /// <summary>O valor em que ela começa, ao ser criada ou reiniciada. Nulo: não informado, o pior caso.</summary>
+    public long? Inicio { get; init; }
+
+    /// <summary>
+    /// Se, ao passar do fim da faixa, ela recomeça pela outra ponta em vez de falhar. Nulo: não informado, o pior caso.
+    /// </summary>
+    public bool? Ciclica { get; init; }
 }
 
 /// <summary>O tipo de um objeto residual.</summary>
@@ -567,6 +627,9 @@ public sealed class ObjetoResidual
     private readonly NomeObjeto _nome = null!;
     private readonly TipoObjetoResidual _tipo;
     private readonly IReadOnlyList<NomeObjeto> _dependeDe = [];
+    private readonly IReadOnlyList<string>? _colunasComEstatisticasDesligadas;
+    private readonly IReadOnlyList<EstatisticaEstendida>? _estatisticasEstendidas;
+    private readonly IReadOnlyList<IndiceDeExpressao>? _indicesDeExpressao;
 
     /// <summary>O nome.</summary>
     public required NomeObjeto Nome { get => _nome; init => _nome = value ?? throw new ArgumentNullException(nameof(Nome)); }
@@ -597,6 +660,49 @@ public sealed class ObjetoResidual
 
     /// <summary>Se a materialized view tem dados (criada ou atualizada sem <c>WITH NO DATA</c>); nulo fora dela ou não informado.</summary>
     public bool? Populada { get; init; }
+
+    /// <summary>
+    /// Se a materialized view lê uma tabela estrangeira, direto ou passando por views comuns, ou uma tabela com partição ou
+    /// filha estrangeira em qualquer nível: populá-la traria de volta o dado de fora do banco. A que lê outra materialized view
+    /// não conta por ela. Não são detectadas a leitura por função ou por operador de usuário
+    /// (<see cref="DependenciasIncompletas"/>) nem, sem marca nenhuma, a de uma função do sistema que executa SQL em texto e a da
+    /// política de segurança por linha de uma tabela lida. Nulo fora de materialized view; nela, não informado, o pior caso.
+    /// </summary>
+    public bool? LeTabelaEstrangeira { get; init; }
+
+    // O que a materialized view guarda de estatística própria, que nem a atualização nem o esvaziamento dela apagam: só os
+    // nomes e as marcas, como em TabelaEsquema.
+
+    /// <summary>
+    /// As colunas da materialized view com o alvo de estatística zero, como em
+    /// <see cref="ColunaEsquema.EstatisticasDesligadas"/>, na ordem dela; vazia se não há. Nula fora de materialized view; nela,
+    /// não informado, o pior caso.
+    /// </summary>
+    public IReadOnlyList<string>? ColunasComEstatisticasDesligadas
+    {
+        get => _colunasComEstatisticasDesligadas;
+        init => _colunasComEstatisticasDesligadas = value is null ? null : Lista.Copiar(value, nameof(ColunasComEstatisticasDesligadas));
+    }
+
+    /// <summary>
+    /// As estatísticas estendidas da materialized view, em ordem ordinal de esquema e nome; vazia se não há. Nula fora de
+    /// materialized view; nela, não informado, o pior caso.
+    /// </summary>
+    public IReadOnlyList<EstatisticaEstendida>? EstatisticasEstendidas
+    {
+        get => _estatisticasEstendidas;
+        init => _estatisticasEstendidas = value is null ? null : Lista.Copiar(value, nameof(EstatisticasEstendidas));
+    }
+
+    /// <summary>
+    /// Os índices da materialized view com expressão na chave, em ordem ordinal de nome, únicos ou não; vazia se não há. Nula
+    /// fora de materialized view; nela, não informado, o pior caso.
+    /// </summary>
+    public IReadOnlyList<IndiceDeExpressao>? IndicesDeExpressao
+    {
+        get => _indicesDeExpressao;
+        init => _indicesDeExpressao = value is null ? null : Lista.Copiar(value, nameof(IndicesDeExpressao));
+    }
 }
 
 /// <summary>O banco, o servidor, a linhagem e o transporte lidos de uma conexão.</summary>

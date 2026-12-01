@@ -123,11 +123,14 @@ public sealed class RegrasDeArquiteturaTestes
         ["SequenceEsquema.Colunas"] = "nomes de coluna do catálogo",
         ["ObjetoResidual.Nome"] = "nome de catálogo",
         ["ObjetoResidual.DependeDe"] = "nomes de catálogo",
+        ["ObjetoResidual.ColunasComEstatisticasDesligadas"] = "nomes de coluna do catálogo",
         ["EsquemaBanco.TriggersDeEvento"] = "nomes de gatilho de evento do catálogo",
         ["ObjetoReservado.Nome"] = "nome de catálogo",
         ["PedidoLeitura.Travadas"] = "nomes de catálogo",
         ["PedidoLeituraTabela.Tabela"] = "nome de catálogo",
         ["PedidoLeituraTabela.Colunas"] = "nomes de coluna do catálogo",
+        ["PedidoExtremos.Tabela"] = "nome de catálogo",
+        ["ExtremoDeColuna.Coluna"] = "nome de coluna do catálogo",
         ["PedidoGravacao.Tabela"] = "nome de catálogo",
         ["PedidoGravacao.Colunas"] = "nomes de coluna do catálogo",
         ["EntradaDiario.Tabela"] = "nome de catálogo",
@@ -139,6 +142,8 @@ public sealed class RegrasDeArquiteturaTestes
         ["RestricaoCheck.Nome"] = "nome de restrição do catálogo",
         ["RestricaoExclusao.Nome"] = "nome de restrição do catálogo",
         ["TriggerEsquema.Nome"] = "nome de trigger do catálogo",
+        ["EstatisticaEstendida.Nome"] = "nome de catálogo",
+        ["IndiceDeExpressao.Nome"] = "nome de índice do catálogo",
         ["ReferenciasDaExpressao.Colunas"] = "nomes de coluna do catálogo",
         ["ColacaoEsquema.Nome"] = "nome de colação do catálogo, nunca o locale",
         ["ColacaoEsquema.Esquema"] = "nome de esquema do catálogo",
@@ -459,21 +464,23 @@ public sealed class RegrasDeArquiteturaTestes
     }
 
     [Fact]
-    public void O_dialeto_PostgreSql_so_le_linhas_de_tabela_do_usuario_pelo_maior_valor_e_pela_existencia()
+    public void O_dialeto_PostgreSql_so_le_relacao_do_usuario_pelos_extremos_pela_existencia_pelas_linhas_e_pelo_valor_da_sequence()
     {
         // As consultas do catálogo têm o FROM escrito; uma tabela do usuário só entra por um nome citado na hora (um FROM ou
         // JOIN interpolado, um COPY dela ou de um SELECT, um TABLE que não seja o de LOCK ou ALTER), e o agregado sobre ela,
-        // pelo max. Fora dos leitores de dados, nenhum dos dois; no da origem, só o
-        // maior valor, numa coluna e com retorno inteiro; no da sessão de leitura, o maior valor e as linhas pelo COPY da
-        // leitura das linhas (INC-038, decisão 101); no do destino, só a existência de linha, sem valor. A gravação só escreve:
-        // um COPY FROM STDIN, que não devolve linha.
+        // pelo max ou pelo min de uma coluna interpolada (o do catálogo tem a coluna escrita). Fora dos leitores de dados, nenhum dos dois; no da origem, só o maior valor, numa coluna e com
+        // retorno inteiro, a descrição das colunas dele, sem linha, e o valor atual de uma sequence; no da sessão de leitura, os extremos na faixa pedida, também inteiros,
+        // e as linhas pelo COPY da leitura das linhas (INC-038, decisão 101); no do destino, só a existência de linha, sem valor.
+        // A gravação só escreve: um COPY FROM STDIN, que não devolve linha.
         const string Origem = "LeitorDadosOrigemPostgreSql.cs";
         const string Destino = "LeitorDadosDestinoPostgreSql.cs";
         const string Sessao = "LeituraPostgreSql.cs";
         const string Gravacao = "GravacaoPostgreSql.cs";
         const string MaiorValor = "$\"SELECT pg_catalog.max({citada})::pg_catalog.int8 FROM {tabela}\"";
+        const string ValorDaSequence = "$\"SELECT s.last_value, s.is_called FROM {citada} s\"";
+        const string NaFaixa = "({coluna})::pg_catalog.int8 FROM {tabela} WHERE {coluna} BETWEEN {de} AND {ate})\"";
         var deTabela = new Regex(
-            @"\b(FROM|JOIN)\s+(ONLY\s+)?\{|\bpg_catalog\.max\s*\(|\bCOPY\s*\(\s*SELECT\b|\bCOPY\s+(ONLY\s+)?\{|(?<!\b(LOCK|ALTER)\s+)\bTABLE\s+(ONLY\s+)?\{",
+            @"\b(FROM|JOIN)\s*\(?\s*(ONLY\s*\(?\s*)?\{|\bpg_catalog\.max\s*\(|\bpg_catalog\.min\s*\([^)]*\{|\bCOPY\s*\(\s*SELECT\b|\bCOPY\s+(ONLY\s+)?\{|(?<!\b(LOCK|ALTER)\s+)\bTABLE\s+(ONLY\s+)?\{",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
             TimeSpan.FromSeconds(1));
         var arquivos = Repositorio.Versionados("src/CodeProcess.Incognito.PostgreSql/*.cs");
@@ -488,10 +495,13 @@ public sealed class RegrasDeArquiteturaTestes
         var daGravacao = File.ReadAllText(Path.Combine(Repositorio.Raiz(), Assert.Single(arquivos, arquivo => arquivo.EndsWith(Gravacao, StringComparison.Ordinal))));
 
         Assert.True(fora.Length == 0, $"Leitura de tabela do usuário fora dos leitores de dados: {string.Join("; ", fora)}.");
-        Assert.Equal(2, deTabela.Count(daOrigem));
+        Assert.Equal(4, deTabela.Count(daOrigem));
+        Assert.Contains("$\"SELECT {citadas} FROM {tabela} LIMIT 0\"", daOrigem, StringComparison.Ordinal);
         Assert.Contains(MaiorValor, daOrigem, StringComparison.Ordinal);
-        Assert.Equal(4, deTabela.Count(daSessao));
-        Assert.Contains(MaiorValor, daSessao, StringComparison.Ordinal);
+        Assert.Contains(ValorDaSequence, daOrigem, StringComparison.Ordinal);
+        Assert.Equal(6, deTabela.Count(daSessao));
+        Assert.Contains("$\"(SELECT pg_catalog.max" + NaFaixa, daSessao, StringComparison.Ordinal);
+        Assert.Contains("$\"(SELECT pg_catalog.min" + NaFaixa, daSessao, StringComparison.Ordinal);
         Assert.Contains("$\"COPY (SELECT {colunas} FROM {tabela}) TO STDOUT\"", daSessao, StringComparison.Ordinal);
         Assert.Equal(1, deTabela.Count(doDestino));
         Assert.Equal(1, deTabela.Count(daGravacao));

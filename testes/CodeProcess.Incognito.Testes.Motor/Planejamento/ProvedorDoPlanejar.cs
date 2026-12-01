@@ -17,6 +17,7 @@ public enum Operacao
     CompararNome,
     Descartar,
     LerMaiorValor,
+    LerUltimosValores,
     GravarMarcador,
     TemLinhas,
     AdquirirBloqueio,
@@ -88,6 +89,9 @@ internal sealed class ProvedorDoPlanejar(EsquemaBanco? origem = null, EsquemaBan
 
     /// <summary>As colunas cujo maior valor foi pedido, na ordem.</summary>
     internal List<ReferenciaColuna> MaioresPedidos { get; } = [];
+
+    /// <summary>O valor atual que a origem devolve, pelas sequences pedidas; sem ele, 7, já chamada, para cada uma.</summary>
+    internal Func<IReadOnlyList<NomeObjeto>, IReadOnlyDictionary<NomeObjeto, UltimoValor>>? UltimosValores { get; init; }
 
     /// <summary>Se o bloqueio do destino está com outra sessão (a tentativa devolve nulo).</summary>
     internal bool Ocupado { get; init; }
@@ -304,6 +308,13 @@ internal sealed class DadosDoPlanejar(ProvedorDoPlanejar provedor) : LeitorDados
 
         return provedor.Executar(Operacao.LerMaiorValor, destino: false, () => provedor.Maiores?.Invoke(coluna), cancelamento);
     }
+
+    protected override Task<IReadOnlyDictionary<NomeObjeto, UltimoValor>> LerUltimosValoresAsyncCore(IReadOnlyList<NomeObjeto> sequences, CancellationToken cancelamento) =>
+        provedor.Executar<IReadOnlyDictionary<NomeObjeto, UltimoValor>>(
+            Operacao.LerUltimosValores,
+            destino: false,
+            () => provedor.UltimosValores?.Invoke(sequences) ?? sequences.ToDictionary(sequence => sequence, _ => new UltimoValor { Valor = 7, Chamada = true }),
+            cancelamento);
 
     public override string ToString() => throw new InvalidOperationException(ProvedorDoPlanejar.Sentinela);
 

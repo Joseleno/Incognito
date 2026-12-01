@@ -23,6 +23,7 @@ public sealed class PerturbacaoDoModeloTestes
         typeof(PropriedadesBanco), typeof(CodificacaoTexto), typeof(ColacaoEsquema), typeof(LimiteComprimento), typeof(FaixaInteira), typeof(ReferenciasDaExpressao),
         typeof(IndiceUnico), typeof(ElementoIndice), typeof(RestricaoCheck), typeof(RestricaoExclusao), typeof(TriggerEsquema),
         typeof(AcessoLido), typeof(PermissoesBanco), typeof(PermissoesTabela), typeof(PermissoesResidual), typeof(PermissoesSequence), typeof(ObjetoReservado),
+        typeof(EstatisticaEstendida), typeof(IndiceDeExpressao),
     ];
 
     // As permissões do login: conferidas pelo fato do acesso, não pelo inventário.
@@ -61,6 +62,7 @@ public sealed class PerturbacaoDoModeloTestes
             .Where(tipo => tipo != typeof(IdentidadeLida) && tipo != typeof(TransporteConexao) && tipo != typeof(MarcadorLido) && !typeof(Exception).IsAssignableFrom(tipo))
             .Where(tipo => tipo != typeof(EstadoDiario) && tipo != typeof(ExecucaoLida) && tipo != typeof(EntradaDiario) && tipo != typeof(TriggerDoDiario) && tipo != typeof(PedidoLeitura))
             .Where(tipo => tipo != typeof(PedidoLeituraTabela) && tipo != typeof(ColunaConvertida) && tipo != typeof(PedidoGravacao))
+            .Where(tipo => tipo != typeof(UltimoValor) && tipo != typeof(PedidoExtremos) && tipo != typeof(ExtremoDeColuna))
             .Select(tipo => tipo.Name)
             .Order(StringComparer.Ordinal);
 
@@ -147,6 +149,12 @@ public sealed class PerturbacaoDoModeloTestes
 
         Assert.True(citados.Count > 0, $"Nenhum objeto do banco falso completo tem {tipo}.{propriedade} alterável por {caminho}: preencher no banco falso.");
         Assert.DoesNotContain("", citados);
+
+        // Uma lista sempre nula no falso só seria vista indo de nula a preenchida, nunca com o conteúdo trocado.
+        var lista = classe.GetProperty(propriedade)!.PropertyType;
+        Assert.True(
+            lista == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(lista) || Percorrer(original).Any(item => item.Objeto.GetType() == classe && item.Caminho == caminho && classe.GetProperty(propriedade)!.GetValue(item.Objeto) is not null),
+            $"Nenhum objeto do banco falso completo tem {tipo}.{propriedade} preenchida por {caminho}: preencher no banco falso.");
     }
 
     // A reconstrução sem alteração: nenhum objeto tem o número -1.
@@ -169,6 +177,8 @@ public sealed class PerturbacaoDoModeloTestes
         || propriedade.PropertyType == typeof(IReadOnlyList<RestricaoCheck>)
         || propriedade.PropertyType == typeof(IReadOnlyList<RestricaoExclusao>)
         || propriedade.PropertyType == typeof(IReadOnlyList<TriggerEsquema>)
+        || propriedade.PropertyType == typeof(IReadOnlyList<EstatisticaEstendida>)
+        || propriedade.PropertyType == typeof(IReadOnlyList<IndiceDeExpressao>)
         || propriedade.PropertyType == typeof(IReadOnlyList<PermissoesTabela>)
         || propriedade.PropertyType == typeof(IReadOnlyList<PermissoesResidual>)
         || propriedade.PropertyType == typeof(IReadOnlyList<PermissoesSequence>);
@@ -243,7 +253,7 @@ public sealed class PerturbacaoDoModeloTestes
                 var valor = propriedade.GetValue(objeto);
                 if (proprio && propriedade.Name == alvo.Name && reordenar)
                 {
-                    var itens = ((IEnumerable)valor!).Cast<object>().Reverse().ToArray();
+                    var itens = ((IEnumerable?)valor ?? Array.Empty<object>()).Cast<object>().Reverse().ToArray();
                     if (itens.Length > 1)
                     {
                         // Na raiz não há dono: cita o primeiro nome da lista (o esquema reservado).
@@ -312,10 +322,10 @@ public sealed class PerturbacaoDoModeloTestes
             return (valor is int numero ? (numero > 1 ? numero - 1 : numero + 1) : 1, dono);
         }
 
-        if (tipo == typeof(long))
+        if ((anulavel ?? tipo) == typeof(long))
         {
-            var numero = (long)valor!;
-            return (numero > 1 ? numero - 1 : numero + 1, dono);
+            // Nunca o zero, que o incremento da sequence recusa: o -1 vira 1.
+            return (valor is long numero ? (numero > 1 ? numero - 1 : numero == -1 ? 1L : numero + 1) : 1L, dono);
         }
 
         if (valor is Version versao)
@@ -344,8 +354,14 @@ public sealed class PerturbacaoDoModeloTestes
 
         if (ElementoDoModelo(tipo) is { } elemento)
         {
-            // Sem o primeiro item; a lista que não pode ficar vazia (os elementos de um índice) troca o único item.
-            var itens = ((IEnumerable)valor!).Cast<object>().ToArray();
+            // Sem o primeiro item; a lista que não pode ficar vazia (os elementos de um índice) troca o único item; a não
+            // informada (nula) ganha um.
+            if (valor is null)
+            {
+                return (Lista(elemento, [Minimo(elemento)]), dono);
+            }
+
+            var itens = ((IEnumerable)valor).Cast<object>().ToArray();
             return itens switch
             {
                 [] => (valor, null),
@@ -367,6 +383,7 @@ public sealed class PerturbacaoDoModeloTestes
             IReadOnlyList<NomeObjeto> nomes => (nomes.Count > 0 ? nomes.Take(nomes.Count - 1).ToArray() : new[] { _inexistente }, dono.Length > 0 ? dono : (nomes.Count > 0 ? nomes[^1] : _inexistente).ToString()),
             IReadOnlyList<ReferenciaColuna> colunas => (colunas.Count > 0 ? colunas.Take(colunas.Count - 1).ToArray() : new[] { new ReferenciaColuna(_inexistente, "x") }, dono),
             null when tipo == typeof(string) => ("x", dono),
+            null when tipo == typeof(IReadOnlyList<string>) => (new[] { "x" }, dono),
             null when tipo == typeof(NomeObjeto) => (_inexistente, dono),
             _ => throw new InvalidOperationException($"Sem alteração para o tipo {tipo.Name}: acrescentar aqui."),
         };
@@ -380,6 +397,8 @@ public sealed class PerturbacaoDoModeloTestes
         nameof(LimiteComprimento) => new LimiteComprimento { Valor = 1, Unidade = UnidadeComprimento.Bytes },
         nameof(FaixaInteira) => new FaixaInteira { Minimo = 0, Maximo = 1 },
         nameof(ReferenciasDaExpressao) => new ReferenciasDaExpressao { Colunas = [], Incompletas = false },
+        nameof(EstatisticaEstendida) => new EstatisticaEstendida { Nome = _inexistente, Desligada = false, TemExpressao = false },
+        nameof(IndiceDeExpressao) => new IndiceDeExpressao { Nome = "x", Desligada = false },
         nameof(PropriedadesBanco) => new PropriedadesBanco
         {
             Versao = new Version(1, 0),

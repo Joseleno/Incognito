@@ -635,7 +635,6 @@ CodeProcess.Incognito.Execucao.BloqueioDestinoException
 [INCX001]CodeProcess.Incognito.Dialetos.SessaoLeitura.LerIdadeAsync(System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<long?>!
 [INCX001]CodeProcess.Incognito.Dialetos.SessaoLeitura.SessaoLeitura(System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.LeitorDaSessao!>! leitores) -> void
 [INCX001]abstract CodeProcess.Incognito.Dialetos.DialetoBanco.AbrirLeituraAsyncCore(CodeProcess.Incognito.Dialetos.PedidoLeitura! pedido, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<CodeProcess.Incognito.Dialetos.SessaoLeitura!>!
-[INCX001]abstract CodeProcess.Incognito.Dialetos.LeitorDaSessao.LerMaiorValorAsyncCore(CodeProcess.Incognito.Dialetos.ReferenciaColuna! coluna, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<long?>!
 [INCX001]abstract CodeProcess.Incognito.Dialetos.SessaoLeitura.DisposeAsyncCore() -> System.Threading.Tasks.ValueTask
 [INCX001]abstract CodeProcess.Incognito.Dialetos.SessaoLeitura.LerEsquemaAsyncCore(System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<CodeProcess.Incognito.Dialetos.EsquemaBanco!>!
 [INCX001]abstract CodeProcess.Incognito.Dialetos.SessaoLeitura.LerIdadeAsyncCore(System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<long?>!
@@ -710,3 +709,77 @@ CodeProcess.Incognito.Execucao.BloqueioDestinoException
 [INCX001]abstract CodeProcess.Incognito.Dialetos.GravadorEmLote.EsvaziarAsyncCore(CodeProcess.Incognito.Dialetos.NomeObjeto! tabela, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task!
 [INCX001]override CodeProcess.Incognito.Dialetos.PedidoGravacao.ToString() -> string!
 [INCX001]override sealed CodeProcess.Incognito.Dialetos.GravacaoTabela.ToString() -> string!
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Ciclica.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Ciclica.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Incremento.get -> long?
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Incremento.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Inicio.get -> long?
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Inicio.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Maximo.get -> long?
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Maximo.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Minimo.get -> long?
+[INCX001]CodeProcess.Incognito.Dialetos.SequenceEsquema.Minimo.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.ColunaEsquema.EstatisticasDesligadas.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.ColunaEsquema.EstatisticasDesligadas.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticaEstendida
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticaEstendida.Desligada.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticaEstendida.Desligada.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticaEstendida.EstatisticaEstendida() -> void
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticaEstendida.Nome.get -> CodeProcess.Incognito.Dialetos.NomeObjeto!
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticaEstendida.Nome.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticaEstendida.TemExpressao.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticaEstendida.TemExpressao.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.IndiceDeExpressao
+[INCX001]CodeProcess.Incognito.Dialetos.IndiceDeExpressao.Desligada.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.IndiceDeExpressao.Desligada.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.IndiceDeExpressao.IndiceDeExpressao() -> void
+[INCX001]CodeProcess.Incognito.Dialetos.IndiceDeExpressao.Nome.get -> string!
+[INCX001]CodeProcess.Incognito.Dialetos.IndiceDeExpressao.Nome.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.TabelaEsquema.EstatisticasEstendidas.get -> System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.EstatisticaEstendida!>?
+[INCX001]CodeProcess.Incognito.Dialetos.TabelaEsquema.EstatisticasEstendidas.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.TabelaEsquema.IndicesDeExpressao.get -> System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.IndiceDeExpressao!>?
+[INCX001]CodeProcess.Incognito.Dialetos.TabelaEsquema.IndicesDeExpressao.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.PermissoesResidual.PodeAtualizarEstatisticas.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.PermissoesResidual.PodeAtualizarEstatisticas.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.PermissoesSequence.PodeLerUltimoValor.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.PermissoesSequence.PodeLerUltimoValor.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.PermissoesTabela.PodeAtualizarEstatisticas.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.PermissoesTabela.PodeAtualizarEstatisticas.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.ObjetoResidual.LeTabelaEstrangeira.get -> bool?
+[INCX001]CodeProcess.Incognito.Dialetos.ObjetoResidual.LeTabelaEstrangeira.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.ObjetoResidual.ColunasComEstatisticasDesligadas.get -> System.Collections.Generic.IReadOnlyList<string!>?
+[INCX001]CodeProcess.Incognito.Dialetos.ObjetoResidual.ColunasComEstatisticasDesligadas.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.ObjetoResidual.EstatisticasEstendidas.get -> System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.EstatisticaEstendida!>?
+[INCX001]CodeProcess.Incognito.Dialetos.ObjetoResidual.EstatisticasEstendidas.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.ObjetoResidual.IndicesDeExpressao.get -> System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.IndiceDeExpressao!>?
+[INCX001]CodeProcess.Incognito.Dialetos.ObjetoResidual.IndicesDeExpressao.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.Extremo
+[INCX001]CodeProcess.Incognito.Dialetos.Extremo.Maior = 0 -> CodeProcess.Incognito.Dialetos.Extremo
+[INCX001]CodeProcess.Incognito.Dialetos.Extremo.Menor = 1 -> CodeProcess.Incognito.Dialetos.Extremo
+[INCX001]CodeProcess.Incognito.Dialetos.ExtremoDeColuna
+[INCX001]CodeProcess.Incognito.Dialetos.ExtremoDeColuna.Coluna.get -> string!
+[INCX001]CodeProcess.Incognito.Dialetos.ExtremoDeColuna.Coluna.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.ExtremoDeColuna.Extremo.get -> CodeProcess.Incognito.Dialetos.Extremo
+[INCX001]CodeProcess.Incognito.Dialetos.ExtremoDeColuna.Extremo.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.ExtremoDeColuna.ExtremoDeColuna() -> void
+[INCX001]CodeProcess.Incognito.Dialetos.ExtremoDeColuna.Faixa.get -> CodeProcess.Incognito.Dialetos.FaixaInteira!
+[INCX001]CodeProcess.Incognito.Dialetos.ExtremoDeColuna.Faixa.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.LeitorDaSessao.LerExtremosAsync(CodeProcess.Incognito.Dialetos.PedidoExtremos! pedido, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<long?>!>!
+[INCX001]CodeProcess.Incognito.Dialetos.LeitorDadosOrigem.LerUltimosValoresAsync(System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.NomeObjeto!>! sequences, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyDictionary<CodeProcess.Incognito.Dialetos.NomeObjeto!, CodeProcess.Incognito.Dialetos.UltimoValor!>!>!
+[INCX001]CodeProcess.Incognito.Dialetos.PedidoExtremos
+[INCX001]CodeProcess.Incognito.Dialetos.PedidoExtremos.Itens.get -> System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.ExtremoDeColuna!>!
+[INCX001]CodeProcess.Incognito.Dialetos.PedidoExtremos.Itens.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.PedidoExtremos.PedidoExtremos() -> void
+[INCX001]CodeProcess.Incognito.Dialetos.PedidoExtremos.Tabela.get -> CodeProcess.Incognito.Dialetos.NomeObjeto!
+[INCX001]CodeProcess.Incognito.Dialetos.PedidoExtremos.Tabela.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.UltimoValor
+[INCX001]CodeProcess.Incognito.Dialetos.UltimoValor.Chamada.get -> bool
+[INCX001]CodeProcess.Incognito.Dialetos.UltimoValor.Chamada.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.UltimoValor.UltimoValor() -> void
+[INCX001]CodeProcess.Incognito.Dialetos.UltimoValor.Valor.get -> long
+[INCX001]CodeProcess.Incognito.Dialetos.UltimoValor.Valor.init -> void
+[INCX001]abstract CodeProcess.Incognito.Dialetos.LeitorDaSessao.LerExtremosAsyncCore(CodeProcess.Incognito.Dialetos.PedidoExtremos! pedido, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<long?>!>!
+[INCX001]abstract CodeProcess.Incognito.Dialetos.LeitorDadosOrigem.LerUltimosValoresAsyncCore(System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.NomeObjeto!>! sequences, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyDictionary<CodeProcess.Incognito.Dialetos.NomeObjeto!, CodeProcess.Incognito.Dialetos.UltimoValor!>!>!
+[INCX001]override CodeProcess.Incognito.Dialetos.ExtremoDeColuna.ToString() -> string!
+[INCX001]override CodeProcess.Incognito.Dialetos.PedidoExtremos.ToString() -> string!
+[INCX001]override CodeProcess.Incognito.Dialetos.UltimoValor.ToString() -> string!

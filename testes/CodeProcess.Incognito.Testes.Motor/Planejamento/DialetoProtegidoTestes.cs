@@ -190,6 +190,129 @@ public sealed class DialetoProtegidoTestes
     }
 
     [Fact]
+    public async Task Os_ultimos_valores_saem_como_vieram_e_so_da_origem()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        NomeObjeto[] sequences = [new("loja", "a_seq"), new("loja", "b_seq")];
+        var provedor = new ProvedorDoPlanejar { UltimosValores = pedidas => pedidas.ToDictionary(nome => nome, nome => new UltimoValor { Valor = nome.Nome.Length, Chamada = nome.Nome == "a_seq" }) };
+
+        await using (var origem = await DialetoProtegido.ConectarAsync(provedor, "postgresql", LadoBanco.Origem, Conexao(), cancelamento))
+        {
+            var lidos = await origem.LerUltimosValoresAsync(sequences, cancelamento);
+            Assert.Equal((5L, true, false), (lidos[sequences[0]].Valor, lidos[sequences[0]].Chamada, lidos[sequences[1]].Chamada));
+
+            // A lista nula ou repetida é defeito do motor, não falha do dialeto; a vazia nem chega a ele.
+            await Assert.ThrowsAsync<ArgumentNullException>(() => origem.LerUltimosValoresAsync(null!, cancelamento));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => origem.LerUltimosValoresAsync([null!], cancelamento));
+            await Assert.ThrowsAsync<ArgumentException>(() => origem.LerUltimosValoresAsync([sequences[0], new NomeObjeto("loja", "a_seq")], cancelamento));
+            Assert.Empty(await origem.LerUltimosValoresAsync([], cancelamento));
+            Assert.Single(provedor.Chamadas, chamada => chamada == "LerUltimosValores:origem");
+        }
+
+        await using var destino = await DialetoProtegido.ConectarAsync(provedor, "postgresql", LadoBanco.Destino, Conexao(), cancelamento);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => destino.LerUltimosValoresAsync(sequences, cancelamento));
+    }
+
+    [Fact]
+    public async Task Nos_ultimos_valores_nem_a_recusa_leva_a_mensagem_do_dialeto_e_o_que_se_contradiz_e_falha()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        NomeObjeto[] sequences = [new("loja", "a_seq"), new("loja", "b_seq")];
+        var casos = new (Func<Exception> Criar, string Codigo)[]
+        {
+            (() => new ExcecaoDoDriver(), "INC3001"),
+            (() => new DialetoRecusouException("INC3150", "recusa com " + Sentinela), "INC3150"),
+            (() => new IncognitoException("INC3150", "falha com " + Sentinela), "INC3150"),
+            (() => new DialetoRecusouException("INC2001", "fora da faixa com " + Sentinela), "INC3001"),
+        };
+
+        foreach (var (criar, codigo) in casos)
+        {
+            foreach (var operacao in new[] { Operacao.LerUltimosValores, Operacao.ObterDados })
+            {
+                foreach (var sincrono in new[] { false, true })
+                {
+                    var provedor = new ProvedorDoPlanejar { Lancar = Em(operacao, false, criar), Sincrono = sincrono };
+                    await using var banco = await DialetoProtegido.ConectarAsync(provedor, "postgresql", LadoBanco.Origem, Conexao(), cancelamento);
+
+                    var falha = Assert.IsType<FalhaDialetoException>(await Assert.ThrowsAnyAsync<Exception>(() => banco.LerUltimosValoresAsync(sequences, cancelamento)), exactMatch: true);
+
+                    Assert.Equal(codigo, falha.Codigo);
+                    Assert.Contains("falhou ao ler o valor atual das sequences na origem", falha.Message, StringComparison.Ordinal);
+                    Assert.Null(falha.InnerException);
+                    SemVazamento(falha);
+                }
+            }
+        }
+
+        // Um número que só estaria no valor lido: nunca sai na falha.
+        static UltimoValor Lido() => new() { Valor = 739_051_826_473_905_182, Chamada = true };
+        var contraditorios = new (Func<IReadOnlyList<NomeObjeto>, IReadOnlyDictionary<NomeObjeto, UltimoValor>?> Devolver, string Codigo)[]
+        {
+            (_ => new Dictionary<NomeObjeto, UltimoValor>(), "INC3002"),
+            (pedidas => new Dictionary<NomeObjeto, UltimoValor> { [pedidas[0]] = Lido() }, "INC3002"),
+            (pedidas => new Dictionary<NomeObjeto, UltimoValor> { [pedidas[0]] = Lido(), [new NomeObjeto("loja", "outra_seq")] = Lido() }, "INC3002"),
+            (pedidas => new Dictionary<NomeObjeto, UltimoValor> { [pedidas[0]] = Lido(), [pedidas[1]] = Lido(), [new NomeObjeto("loja", "outra_seq")] = Lido() }, "INC3002"),
+            (pedidas => new Dictionary<NomeObjeto, UltimoValor> { [pedidas[0]] = Lido(), [pedidas[1]] = null! }, "INC3002"),
+        };
+        foreach (var (devolver, codigo) in contraditorios)
+        {
+            var provedor = new ProvedorDoPlanejar { UltimosValores = pedidas => devolver(pedidas)! };
+            await using var banco = await DialetoProtegido.ConectarAsync(provedor, "postgresql", LadoBanco.Origem, Conexao(), cancelamento);
+
+            var falha = Assert.IsType<FalhaDialetoException>(await Assert.ThrowsAnyAsync<Exception>(() => banco.LerUltimosValoresAsync(sequences, cancelamento)), exactMatch: true);
+
+            Assert.Equal(codigo, falha.Codigo);
+            Assert.DoesNotContain("739", falha.ToString(), StringComparison.Ordinal);
+        }
+
+        // O dicionário que lança ao ser enumerado: só o tipo da falha.
+        var hostil = new ProvedorDoPlanejar { UltimosValores = _ => new DicionarioHostil() };
+        await using (var banco = await DialetoProtegido.ConectarAsync(hostil, "postgresql", LadoBanco.Origem, Conexao(), cancelamento))
+        {
+            var falha = Assert.IsType<FalhaDialetoException>(await Assert.ThrowsAnyAsync<Exception>(() => banco.LerUltimosValoresAsync(sequences, cancelamento)), exactMatch: true);
+            Assert.Equal("INC3001", falha.Codigo);
+            SemVazamento(falha);
+        }
+
+        var nulo = new ProvedorDoPlanejar { Nulo = Operacao.LerUltimosValores };
+        await using (var banco = await DialetoProtegido.ConectarAsync(nulo, "postgresql", LadoBanco.Origem, Conexao(), cancelamento))
+        {
+            var falha = Assert.IsType<FalhaDialetoException>(await Assert.ThrowsAnyAsync<Exception>(() => banco.LerUltimosValoresAsync(sequences, cancelamento)), exactMatch: true);
+            Assert.Equal("INC3001", falha.Codigo);
+        }
+
+        using var fonte = new CancellationTokenSource();
+        await fonte.CancelAsync();
+        var cancelada = new ProvedorDoPlanejar { Lancar = Em(Operacao.LerUltimosValores, false, () => new OperationCanceledException(Sentinela, fonte.Token)) };
+        await using (var banco = await DialetoProtegido.ConectarAsync(cancelada, "postgresql", LadoBanco.Origem, Conexao(), cancelamento))
+        {
+            var excecao = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => banco.LerUltimosValoresAsync(sequences, fonte.Token));
+            Assert.Null(excecao.InnerException);
+            Assert.DoesNotContain(Sentinela, excecao.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class DicionarioHostil : IReadOnlyDictionary<NomeObjeto, UltimoValor>
+    {
+        public IEnumerable<NomeObjeto> Keys => throw new InvalidOperationException(Sentinela);
+
+        public IEnumerable<UltimoValor> Values => throw new InvalidOperationException(Sentinela);
+
+        public int Count => 2;
+
+        public UltimoValor this[NomeObjeto key] => throw new InvalidOperationException(Sentinela);
+
+        public bool ContainsKey(NomeObjeto key) => throw new InvalidOperationException(Sentinela);
+
+        public bool TryGetValue(NomeObjeto key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out UltimoValor value) => throw new InvalidOperationException(Sentinela);
+
+        public IEnumerator<KeyValuePair<NomeObjeto, UltimoValor>> GetEnumerator() => throw new InvalidOperationException(Sentinela);
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
     public async Task A_recusa_da_montagem_fecha_os_dois_lados_e_o_cancelamento_ao_comparar_e_falha()
     {
         // O destino sem a tabela pedidos: a montagem recusa (INC3020) com as duas conexões abertas, e as duas fecham.

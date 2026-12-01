@@ -98,6 +98,72 @@ public sealed class SessaoLeituraTestes
     }
 
     [Fact]
+    public async Task Os_extremos_de_uma_tabela_seguem_as_regras_do_leitor()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        var leitor = new LeitorContado();
+        var pedido = new PedidoExtremos
+        {
+            Tabela = _coluna.Tabela,
+            Itens =
+            [
+                new() { Coluna = "a", Extremo = Extremo.Menor, Faixa = new FaixaInteira { Minimo = -3, Maximo = 9 } },
+                new() { Coluna = "b", Extremo = Extremo.Maior, Faixa = new FaixaInteira { Minimo = 4, Maximo = 4 } },
+            ],
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => leitor.LerExtremosAsync(pedido, cancelamento));
+        var sessao = new SessaoContada([leitor]);
+
+        // Uma chamada só, com o pedido inteiro; o leitor ocupado recusa os dois métodos.
+        leitor.Devolver = [7, null];
+        var primeira = leitor.LerExtremosAsync(pedido, cancelamento);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => leitor.LerExtremosAsync(pedido, cancelamento));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => leitor.LerMaiorValorAsync(_coluna, cancelamento));
+        leitor.Liberar();
+        Assert.Equal([7L, null], await primeira);
+        Assert.Same(pedido, leitor.UltimoPedido);
+        Assert.Equal(1, leitor.Leituras);
+
+        // A quantidade errada é defeito do dialeto, e a leitura que falha libera o leitor.
+        foreach (var errada in new IReadOnlyList<long?>?[] { null, [], [7], [7, 8, 9] })
+        {
+            leitor.Devolver = errada;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => leitor.LerExtremosAsync(pedido, cancelamento));
+        }
+
+        // O maior valor é um extremo sem limite.
+        leitor.Devolver = [31];
+        Assert.Equal(31L, await leitor.LerMaiorValorAsync(_coluna, cancelamento));
+        var item = Assert.Single(leitor.UltimoPedido!.Itens);
+        Assert.Equal((_coluna.Tabela, _coluna.Coluna, Extremo.Maior), (leitor.UltimoPedido.Tabela, item.Coluna, item.Extremo));
+        Assert.Equal((long.MinValue, long.MaxValue), (item.Faixa.Minimo, item.Faixa.Maximo));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => leitor.LerExtremosAsync(null!, cancelamento));
+
+        await sessao.DisposeAsync();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => leitor.LerExtremosAsync(pedido, cancelamento));
+    }
+
+    [Fact]
+    public void O_pedido_dos_extremos_recusa_o_que_nao_diz_nada_e_nao_mostra_nomes()
+    {
+        var faixa = new FaixaInteira { Minimo = 1, Maximo = 2 };
+        var itens = new List<ExtremoDeColuna> { new() { Coluna = "segredo", Extremo = Extremo.Maior, Faixa = faixa } };
+        var pedido = new PedidoExtremos { Tabela = _coluna.Tabela, Itens = itens };
+        itens.Clear();
+
+        Assert.Single(pedido.Itens);
+        Assert.Equal("PedidoExtremos (1)", pedido.ToString());
+        Assert.Equal("ExtremoDeColuna (Maior)", pedido.Itens[0].ToString());
+        Assert.Equal("Itens", Assert.Throws<ArgumentException>(() => new PedidoExtremos { Tabela = _coluna.Tabela, Itens = [] }).ParamName);
+        Assert.Equal("Itens", Assert.Throws<ArgumentNullException>(() => new PedidoExtremos { Tabela = _coluna.Tabela, Itens = [null!] }).ParamName);
+        Assert.Equal("Tabela", Assert.Throws<ArgumentNullException>(() => new PedidoExtremos { Tabela = null!, Itens = pedido.Itens }).ParamName);
+        Assert.Equal("Coluna", Assert.Throws<ArgumentException>(() => new ExtremoDeColuna { Coluna = "", Extremo = Extremo.Maior, Faixa = faixa }).ParamName);
+        Assert.Equal("Extremo", Assert.Throws<ArgumentOutOfRangeException>(() => new ExtremoDeColuna { Coluna = "a", Extremo = (Extremo)2, Faixa = faixa }).ParamName);
+        Assert.Equal("Faixa", Assert.Throws<ArgumentNullException>(() => new ExtremoDeColuna { Coluna = "a", Extremo = Extremo.Maior, Faixa = null! }).ParamName);
+        Assert.Equal("Faixa", Assert.Throws<ArgumentException>(() => new ExtremoDeColuna { Coluna = "a", Extremo = Extremo.Maior, Faixa = new FaixaInteira { Minimo = 3, Maximo = 2 } }).ParamName);
+    }
+
+    [Fact]
     public async Task A_abertura_confere_o_pedido_o_lado_e_o_descarte_do_dialeto()
     {
         var cancelamento = TestContext.Current.CancellationToken;
@@ -175,15 +241,20 @@ public sealed class SessaoLeituraTestes
             _portao.TrySetResult();
         }
 
-        protected override async Task<long?> LerMaiorValorAsyncCore(ReferenciaColuna coluna, CancellationToken cancelamento)
+        internal PedidoExtremos? UltimoPedido { get; private set; }
+
+        internal IReadOnlyList<long?>? Devolver { get; set; } = [31];
+
+        protected override async Task<IReadOnlyList<long?>> LerExtremosAsyncCore(PedidoExtremos pedido, CancellationToken cancelamento)
         {
             Leituras++;
+            UltimoPedido = pedido;
             if (_segurar)
             {
                 await _portao.Task.WaitAsync(TimeSpan.FromSeconds(10), cancelamento);
             }
 
-            return Falhar ? throw new InvalidOperationException("A leitura falhou.") : 31;
+            return Falhar ? throw new InvalidOperationException("A leitura falhou.") : Devolver!;
         }
 
         protected override Task<LeituraTabela> AbrirTabelaAsyncCore(PedidoLeituraTabela pedido, CancellationToken cancelamento) =>

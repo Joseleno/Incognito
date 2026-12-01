@@ -16,12 +16,29 @@ public sealed class ComparadorDaCargaTestes
 {
     private const string ComCpf = Yaml.Minimo + "tabelas:\n  loja.clientes:\n    colunas:\n      cpf: { transformador: br.cpf@1 }\n";
 
+    private static readonly EstatisticaEstendida[] _outraEstendida = [new() { Nome = Nome("est_outra"), Desligada = true, TemExpressao = true }];
+
+    private static readonly IndiceDeExpressao[] _outroIndice = [new() { Nome = "ix_outro", Desligada = true }];
+
+    // Cada propriedade do esquema que diz do que guarda estatística, com uma mudança dela.
+    private static readonly Dictionary<string, Func<EsquemaBanco, EsquemaBanco>> _estatisticas = new(StringComparer.Ordinal)
+    {
+        ["ColunaEsquema.EstatisticasDesligadas"] = esquema => MexerEmTodaTabela(esquema, tabela => BancoFalso.Clonar(
+            tabela,
+            (nameof(TabelaEsquema.Colunas), tabela.Colunas.Select(coluna => BancoFalso.Clonar(coluna, (nameof(ColunaEsquema.EstatisticasDesligadas), coluna.EstatisticasDesligadas != true))).ToArray()))),
+        ["ObjetoResidual.ColunasComEstatisticasDesligadas"] = esquema => EmTodaVisao(esquema, _ => (nameof(ObjetoResidual.ColunasComEstatisticasDesligadas), (string[])["outra"])),
+        ["ObjetoResidual.EstatisticasEstendidas"] = esquema => EmTodaVisao(esquema, _ => (nameof(ObjetoResidual.EstatisticasEstendidas), _outraEstendida)),
+        ["ObjetoResidual.IndicesDeExpressao"] = esquema => EmTodaVisao(esquema, _ => (nameof(ObjetoResidual.IndicesDeExpressao), _outroIndice)),
+        ["TabelaEsquema.EstatisticasEstendidas"] = esquema => MexerEmTodaTabela(esquema, tabela => BancoFalso.Clonar(tabela, (nameof(TabelaEsquema.EstatisticasEstendidas), _outraEstendida))),
+        ["TabelaEsquema.IndicesDeExpressao"] = esquema => MexerEmTodaTabela(esquema, tabela => BancoFalso.Clonar(tabela, (nameof(TabelaEsquema.IndicesDeExpressao), _outroIndice))),
+    };
+
     [Fact]
     public async Task Toda_propriedade_publica_alcancavel_do_modelo_e_comparada_ou_excluida()
     {
         var carga = await CargaRicaAsync();
         var lidas = ComparadorDaCarga.Lidas(carga);
-        var excluidas = ComparadorDaCarga.ExcluidasSempre.Concat(ComparadorDaCarga.ExcluidasNoDestino).ToHashSet();
+        var excluidas = ComparadorDaCarga.ExcluidasSempre.Concat(ComparadorDaCarga.ExcluidasNaOrigem).Concat(ComparadorDaCarga.ExcluidasNoDestino).ToHashSet();
 
         // Cada exclusão nomeia uma propriedade que existe: uma exclusão velha esconderia uma propriedade nova de mesmo nome.
         Assert.All(excluidas, excluida => Assert.NotNull(excluida.Tipo.GetProperty(excluida.Propriedade)));
@@ -56,6 +73,36 @@ public sealed class ComparadorDaCargaTestes
 
         // Na origem, as mesmas mudanças divergem.
         Assert.StartsWith("a tabela ", ComparadorDaCarga.Divergencia(carga, Com(carga, MexerEmTodaTabela(carga.Origem.Esquema, ChavesETriggers), carga.Destino.Esquema)), StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string> EstatisticasDoEsquema => [.. _estatisticas.Keys];
+
+    [Theory]
+    [MemberData(nameof(EstatisticasDoEsquema))]
+    public async Task O_que_guarda_estatistica_so_se_compara_no_destino(string caso)
+    {
+        // A finalização só mexe no destino: um alvo, uma estendida ou um índice que muda na origem não recusa a carga.
+        var carga = await CargaRicaAsync();
+        var mudar = _estatisticas[caso];
+
+        Assert.Null(ComparadorDaCarga.Divergencia(carga, Com(carga, mudar(carga.Origem.Esquema), carga.Destino.Esquema)));
+        Assert.EndsWith(" do destino", ComparadorDaCarga.Divergencia(carga, Com(carga, carga.Origem.Esquema, mudar(carga.Destino.Esquema))), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void As_exclusoes_da_origem_sao_so_as_das_estatisticas() =>
+        Assert.Equal(
+            _estatisticas.Keys.Order(StringComparer.Ordinal),
+            ComparadorDaCarga.ExcluidasNaOrigem.Select(excluida => $"{excluida.Tipo.Name}.{excluida.Propriedade}").Order(StringComparer.Ordinal));
+
+    [Fact]
+    public async Task A_view_que_le_tabela_estrangeira_e_comparada_nos_dois_lados()
+    {
+        var carga = await CargaRicaAsync();
+        static EsquemaBanco Mudar(EsquemaBanco esquema) => EmTodaVisao(esquema, visao => (nameof(ObjetoResidual.LeTabelaEstrangeira), !visao.LeTabelaEstrangeira));
+
+        Assert.EndsWith(" da origem", ComparadorDaCarga.Divergencia(carga, Com(carga, Mudar(carga.Origem.Esquema), carga.Destino.Esquema)), StringComparison.Ordinal);
+        Assert.EndsWith(" do destino", ComparadorDaCarga.Divergencia(carga, Com(carga, carga.Origem.Esquema, Mudar(carga.Destino.Esquema))), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -99,6 +146,19 @@ public sealed class ComparadorDaCargaTestes
 
         Assert.Equal("a tabela loja.pedidos", ComparadorDaCarga.Divergencia(carga, sem));
         Assert.Equal("a tabela loja.pedidos", ComparadorDaCarga.Divergencia(sem, carga));
+    }
+
+    [Fact]
+    public async Task O_maximo_da_sequence_mudado_diverge_pelo_nome_dela()
+    {
+        // O lugar que o replanejamento põe no INC3005 (ReplanejamentoTestes), sem o valor.
+        var carga = await CargaPlanejadaAsync();
+        var mudada = BancoFalso.Clonar(
+            carga.Destino.Esquema,
+            (nameof(EsquemaBanco.Sequences), carga.Destino.Esquema.Sequences.Select(sequence => BancoFalso.Clonar(sequence, (nameof(SequenceEsquema.Maximo), 739L))).ToArray()));
+
+        Assert.Equal("a sequence loja.clientes_id_seq do destino", ComparadorDaCarga.Divergencia(carga, Com(carga, carga.Origem.Esquema, mudada)));
+        Assert.Equal("a sequence loja.clientes_id_seq da origem", ComparadorDaCarga.Divergencia(carga, Com(carga, mudada, carga.Destino.Esquema)));
     }
 
     [Fact]
@@ -153,6 +213,12 @@ public sealed class ComparadorDaCargaTestes
         (nameof(EsquemaBanco.Tabelas), esquema.Tabelas.Reverse().ToArray()),
         (nameof(EsquemaBanco.Sequences), esquema.Sequences.Reverse().ToArray()),
         (nameof(EsquemaBanco.ObjetosResiduais), esquema.ObjetosResiduais.Reverse().ToArray()));
+
+    private static EsquemaBanco EmTodaVisao(EsquemaBanco esquema, Func<ObjetoResidual, (string Propriedade, object? Valor)> mudanca) => BancoFalso.Clonar(
+        esquema,
+        (nameof(EsquemaBanco.ObjetosResiduais), esquema.ObjetosResiduais
+            .Select(residual => residual.Tipo == TipoObjetoResidual.VisaoMaterializada ? BancoFalso.Clonar(residual, mudanca(residual)) : residual)
+            .ToArray()));
 
     private static EsquemaBanco MexerEmTodaTabela(EsquemaBanco esquema, Func<TabelaEsquema, TabelaEsquema> mexer) =>
         BancoFalso.Clonar(esquema, (nameof(EsquemaBanco.Tabelas), esquema.Tabelas.Select(mexer).ToArray()));

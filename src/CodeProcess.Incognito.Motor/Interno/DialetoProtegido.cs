@@ -441,6 +441,53 @@ internal sealed partial class DialetoProtegido : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Lê o valor atual de sequences da origem. O valor pode ser o maior de uma coluna tratada: qualquer exceção sai só com o
+    /// código ou o tipo, nunca com a mensagem do dialeto, nem a de uma recusa.
+    /// </summary>
+    /// <param name="sequences">As sequences que o login lê, como o catálogo da origem as guarda.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>O valor de cada sequence pedida.</returns>
+    /// <exception cref="InvalidOperationException">O banco é o destino: a leitura é só da origem (defeito do motor).</exception>
+    /// <exception cref="FalhaDialetoException">O dialeto falhou, recusou a leitura ou devolveu outras sequences.</exception>
+    /// <exception cref="OperationCanceledException">Cancelado pelo chamador.</exception>
+    internal async Task<IReadOnlyDictionary<NomeObjeto, UltimoValor>> LerUltimosValoresAsync(IReadOnlyList<NomeObjeto> sequences, CancellationToken cancelamento)
+    {
+        const string Operacao = "ler o valor atual das sequences";
+        if (_banco is not DialetoOrigem origem)
+        {
+            throw new InvalidOperationException("O valor atual das sequences só se lê na origem.");
+        }
+
+        // Conferida aqui também: a lista errada é defeito do motor, e não falha do dialeto.
+        var pedidas = Lista.Copiar(sequences, nameof(sequences));
+        if (pedidas.Distinct().Count() != pedidas.Count)
+        {
+            throw new ArgumentException("A lista das sequences tem sequence repetida.", nameof(sequences));
+        }
+
+        Dictionary<NomeObjeto, UltimoValor>? valores;
+        try
+        {
+            // A cópia, dentro do try: o dicionário é do dialeto, e enumerá-lo roda código dele.
+            var lidos = await origem.Dados.LerUltimosValoresAsync(pedidas, cancelamento).ConfigureAwait(false);
+            valores = lidos?.ToDictionary(lido => lido.Key, lido => lido.Value);
+        }
+        catch (Exception excecao)
+        {
+            throw TraduzirSemMensagem(excecao, _provedor, Operacao, _lado, cancelamento);
+        }
+
+        if (valores is null)
+        {
+            throw new FalhaDialetoException(CodigosPlanejar.FalhaDoDialeto, $"O dialeto de {_provedor} devolveu um resultado desconhecido ao {Operacao}{NoLado(_lado)}.");
+        }
+
+        return valores.Count == pedidas.Count && pedidas.All(sequence => valores.TryGetValue(sequence, out var valor) && valor is not null)
+            ? valores
+            : throw new FalhaDialetoException(CodigosPlanejar.EsquemaIncoerente, $"O dialeto de {_provedor} devolveu um resultado que se contradiz ao {Operacao}{NoLado(_lado)}.");
+    }
+
     /// <summary>Cita um identificador na sintaxe do banco.</summary>
     /// <param name="identificador">O identificador, como o catálogo o guarda.</param>
     /// <returns>O identificador citado.</returns>

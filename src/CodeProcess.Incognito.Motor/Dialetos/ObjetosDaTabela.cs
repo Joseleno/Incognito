@@ -139,3 +139,47 @@ public sealed class TriggerEsquema
     /// <summary>Se é a cópia, numa partição, de uma trigger da particionada; sempre <c>false</c> no SQL Server.</summary>
     public required bool Herdada { get; init; }
 }
+
+/// <summary>
+/// Uma estatística estendida de uma tabela ou materialized view, que guarda combinações de valores das colunas e das expressões
+/// dela. Só o nome e as marcas: a definição nunca sai do banco.
+/// </summary>
+[Experimental(ContratoExperimental.Diagnostico)]
+public sealed class EstatisticaEstendida
+{
+    private readonly NomeObjeto _nome = null!;
+
+    /// <summary>O nome, com o esquema dela, que pode não ser o da tabela ou materialized view.</summary>
+    public required NomeObjeto Nome { get => _nome; init => _nome = value ?? throw new ArgumentNullException(nameof(Nome)); }
+
+    /// <summary>
+    /// Se, pelo alvo, o banco não a refaz, e a que já existe guarda o que havia antes: o alvo zero dela ou de uma coluna dela,
+    /// que nem um alvo próprio da estendida contorna. A coluna citada só dentro de uma expressão não conta. Só diz do alvo: a
+    /// que está ligada também guarda o que havia antes na parte herdada de uma tabela que já não tem filhas. Nulo: não
+    /// informado, o pior caso.
+    /// </summary>
+    public bool? Desligada { get; init; }
+
+    /// <summary>Se ela tem expressão, sozinha ou com colunas. Nulo: não informado, o pior caso.</summary>
+    public bool? TemExpressao { get; init; }
+}
+
+/// <summary>
+/// Um índice com expressão na chave, que guarda a estatística dos valores da expressão. Só o nome e a marca: a expressão
+/// nunca sai do banco.
+/// </summary>
+[Experimental(ContratoExperimental.Diagnostico)]
+public sealed class IndiceDeExpressao
+{
+    private readonly string _nome = null!;
+
+    /// <summary>O nome do índice, no esquema da tabela ou materialized view.</summary>
+    public required string Nome { get => _nome; init => _nome = Lista.Texto(value, nameof(Nome)); }
+
+    /// <summary>
+    /// Se o banco não refaz a estatística de alguma expressão dele, e a que já existe guarda o que havia antes: pelo alvo zero
+    /// dela ou porque o índice ficou pela metade (no PostgreSQL, o que sobra de um <c>CONCURRENTLY</c> interrompido e já não
+    /// recebe as linhas novas). Nulo: não informado, o pior caso.
+    /// </summary>
+    public bool? Desligada { get; init; }
+}

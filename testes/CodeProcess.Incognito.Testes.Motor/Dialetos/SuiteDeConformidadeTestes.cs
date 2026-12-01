@@ -86,7 +86,28 @@ public sealed class SuiteDeConformidadeTestes
         [Defeito.ChaveEstrangeiraComReferenciadaErrada] = (true, [Inventario("loja.ficha", "chave estrangeira fk_ficha_contato: referenciada lida loja.ficha, esperada loja.contato")]),
         [Defeito.ChavePrimariaForaDeOrdem] = (true, [Consistencia("índice primário pk_pedidos de loja.pedidos diferente da chave primária"), Inventario("loja.pedidos", "chave primária lida [id, loja], esperada [loja, id]")]),
         [Defeito.TipoDeTabelaTrocado] = (true, [(nameof(SuiteFalsa.O_esquema_lido_e_consistente), "pai de loja.contadores (Herdeira) ausente"), Inventario("loja.contadores", "tipo lido Herdeira, esperado Comum")]),
-        [Defeito.SequenceOmitida] = (true, [Inventario("loja.seq_avulsa", "sequence a menos"), Acesso("destino: exceção de acesso da sequence loja.seq_avulsa, que não foi lida")]),
+        [Defeito.SequenceOmitida] = (true, [Inventario("loja.seq_avulsa", "sequence a menos"), Acesso("destino: exceção de acesso da sequence loja.seq_avulsa, que não foi lida"), UltimosValores("Últimos valores: as sequences declaradas não são as que o leitor lê e não lê.")]),
+        [Defeito.SequenceComIncrementoTrocado] = (true, [Inventario("loja.seq_avulsa", "incremento lido 5, esperado -5")]),
+        [Defeito.SequenceComMaximoTrocado] = (true, [Inventario("loja.contadores_sempre_seq", "máximo lido 2147483647, esperado 9223372036854775807")]),
+        [Defeito.SequenceComFaixaInvertida] = (true, [Consistencia("sequence loja.seq_avulsa com o mínimo acima do máximo"), Inventario("loja.seq_avulsa", "mínimo lido 500, esperado -1000")]),
+        [Defeito.SequenceComInicioForaDaFaixa] = (true, [Consistencia("sequence loja.seq_avulsa com o início fora da faixa"), Inventario("loja.seq_avulsa", "início lido 501, esperado 400")]),
+        [Defeito.EstatisticasDaColunaTrocadas] = (true, [Inventario("loja.canonicos", "coluna fixo: estatísticas desligadas lidas False, esperadas True")]),
+        [Defeito.EstendidaRepetida] = (true, [Consistencia("estatística estendida loja.est_indexada de loja.indexada repetida"), Inventario("loja.indexada", "estatísticas estendidas lidas [apoio.est_indexada (desligada não, com expressão não), loja.est_indexada (desligada sim, com expressão sim), loja.est_indexada (")]),
+        [Defeito.EstendidasNaoInformadas] = (true, [Inventario("loja.endereco", "estatísticas estendidas lidas sem resposta, esperadas []")]),
+        [Defeito.IndiceDeExpressaoRepetido] = (true, [Consistencia("índice de expressão ix_indexada_minusculo de loja.indexada repetido"), Inventario("loja.indexada", "índices de expressão lidos [ix_indexada_expressoes (desligada não), ix_indexada_minusculo (desligada sim), ix_indexada_minusculo (")]),
+        [Defeito.IndicesDeExpressaoNaoInformados] = (true, [Inventario("loja.endereco", "índices de expressão lidos sem resposta, esperados []")]),
+        [Defeito.PodeLerUltimoValorTrocado] = (true, [Acesso("origem: sequence loja.seq_avulsa: valor atual lido não, esperado sim"), UltimosValores("Últimos valores: as sequences declaradas não são as que o leitor lê e não lê.")]),
+        [Defeito.PodeAtualizarEstatisticasTrocado] = (true, [Acesso("escrita por linha não, estatísticas sim, esperadas lê não")]),
+        [Defeito.EstatisticasDaVisaoTrocadas] = (true, [Acesso("origem: objeto residual loja.mv_base: estatísticas lidas sim, esperadas não")]),
+        [Defeito.EstatisticasEmObjetosGrandes] = (true, [Consistencia("permissões do objeto residual pg_catalog.pg_largeobject (ObjetosGrandes) com estatísticas fora de materialized view"), Acesso("origem: objeto residual pg_catalog.pg_largeobject: estatísticas lidas não, esperadas ?")]),
+        [Defeito.LeTabelaEstrangeiraTrocado] = (true, [Inventario("residual loja.mv_base", "leitura de tabela estrangeira lida False, esperada True")]),
+        [Defeito.ObjetosGrandesComTabelaEstrangeira] = (true, [Consistencia("residual pg_catalog.pg_largeobject (ObjetosGrandes) com dependências ou marcas de materialized view"), Inventario("residual pg_catalog.pg_largeobject", "leitura de tabela estrangeira lida False, esperada nenhum")]),
+        [Defeito.ColunasDaVisaoSemEstatisticasTrocadas] = (true, [Inventario("residual loja.resumo_vendas", "colunas com estatísticas desligadas lidas [total], esperadas [total, canal]")]),
+        [Defeito.ColunasDaVisaoSemEstatisticasForaDeOrdem] = (true, [Inventario("residual loja.resumo_vendas", "colunas com estatísticas desligadas lidas [canal, total], esperadas [total, canal]")]),
+        [Defeito.EstendidaDaVisaoRepetida] = (true, [Consistencia("estatística estendida loja.est_resumo do residual loja.resumo_vendas repetida"), Inventario("residual loja.resumo_vendas", "estatísticas estendidas lidas [apoio.est_resumo (desligada sim, com expressão não), loja.est_resumo (desligada não, com expressão sim), loja.est_resumo (desligada não, com expressão sim)], esperadas [apoio.est_resumo (desligada sim, com expressão não), loja.est_resumo (desligada não, com expressão sim)]")]),
+        [Defeito.EstendidasDaVisaoNaoInformadas] = (true, [Inventario("residual loja.mv_clientes", "estatísticas estendidas lidas sem resposta, esperadas []")]),
+        [Defeito.IndiceDeExpressaoDaVisaoTrocado] = (true, [Inventario("residual loja.resumo_vendas", "índices de expressão lidos [ix_resumo_expressao (desligada não), ix_resumo_outro (desligada não)], esperados [ix_resumo_expressao (desligada sim), ix_resumo_outro (desligada não)]")]),
+        [Defeito.ObjetosGrandesComEstatisticas] = (true, [Consistencia("residual pg_catalog.pg_largeobject (ObjetosGrandes) com dependências ou marcas de materialized view"), Inventario("residual pg_catalog.pg_largeobject", "colunas com estatísticas desligadas lidas [], esperadas sem resposta")]),
         [Defeito.SituacaoTrocadaNoDestino] = (true, [(nameof(SuiteFalsa.O_esquema_e_lido_sem_perdas), "Inventário: destino: loja.tipos: coluna dados: situação lida NaoSuportado, esperada ComRessalva.")]),
         [Defeito.SituacaoTrocadaForaDaMatriz] = (true, [Inventario("loja.canonicos", "coluna dia: situação lida ComRessalva, esperada Suportado")]),
         [Defeito.TipoCanonicoTrocadoForaDaMatriz] = (true, [Inventario("loja.canonicos", "coluna momento: tipo canônico lido DataHoraComFuso, esperado DataHora")]),
@@ -150,7 +171,7 @@ public sealed class SuiteDeConformidadeTestes
         [Defeito.ExclusaoQueNaoCobreAPrimaria] = (true, [Consistencia("chave primária de loja.periodos sem índice primário fora de partição"), Inventario("loja.periodos", "exclusão pk_periodos lida (sala), esperada (sala, inicio)")]),
         [Defeito.DependenciaDeObjetosGrandes] = (true, [Consistencia("residual loja.resumo_vendas depende de pg_catalog.pg_largeobject, que não é materialized view do esquema"), Inventario("residual loja.resumo_vendas", "depende de [loja.mv_base, loja.mv_clientes, pg_catalog.pg_largeobject]")]),
         [Defeito.ObjetosGrandesComMarcas] = (true, [Consistencia("residual pg_catalog.pg_largeobject (ObjetosGrandes) com dependências ou marcas de materialized view"), Inventario("residual pg_catalog.pg_largeobject", "populada lida True, esperada nenhum")]),
-        [Defeito.AcessoAusente] = (true, [Acesso("origem: acesso do login ausente")]),
+        [Defeito.AcessoAusente] = (true, [Acesso("origem: acesso do login ausente"), UltimosValores("Últimos valores: as sequences declaradas não são as que o leitor lê e não lê.")]),
         [Defeito.AcessoDoLeitorNoDestino] = (true, [Acesso("destino: acesso do login com as permissões do banco lidas marca não, cria esquema não, esperadas marca sim, cria esquema sim")]),
         [Defeito.PermissaoDeTabelaInexistente] = (true, [Acesso("origem: acesso do login com permissões a mais de tabela loja.fantasma")]),
         [Defeito.PodeLerComColunaSemLeitura] = (true, [Acesso("origem: loja.canonicos: com leitura e colunas sem leitura")]),
@@ -167,6 +188,19 @@ public sealed class SuiteDeConformidadeTestes
         [Defeito.SegurancaDeLinhaVazia] = (true, [(nameof(SuiteFalsa.A_seguranca_por_linha_e_apontada), "Segurança por linha: a fixture a declara presente sem nenhuma tabela")]),
         [Defeito.PublicacaoVazia] = (true, [(nameof(SuiteFalsa.A_publicacao_e_apontada), "Publicação: a fixture a declara presente sem nenhuma tabela")]),
         [Defeito.AssinaturaVazia] = (true, [(nameof(SuiteFalsa.A_assinatura_e_apontada), "Assinatura: a fixture a declara presente sem nenhuma tabela")]),
+        [Defeito.UltimoValorSemChamada] = (true, [UltimosValores("Últimos valores: loja.seq_avulsa lida com a chamada False, esperada True (leitura 1).")]),
+        [Defeito.UltimoValorIlegivelComoZero] = (true, [UltimosValores("Últimos valores: loja.contadores_sempre_seq foi lida em vez de falhar.")]),
+        [Defeito.UltimoValorNaFalha] = (true, [UltimosValores("Últimos valores: a falha de loja.contadores_sempre_seq traz um valor lido.")]),
+        [Defeito.ExtremoTrocado] = (true, [Extremos("Extremos: o menor de loja.itens.pedido lido com outro valor, diferente do declarado.")]),
+        [Defeito.ExtremoSemFaixa] = (true, [Extremos("Extremos: origem: o item 0 de loja.itens.pedido saiu de outra faixa ou fora da ordem.")]),
+        [Defeito.ExtremoSemAPonta] = (true, [Extremos("Extremos: origem: o item 2 de loja.itens.pedido saiu de outra faixa ou fora da ordem.")]),
+        [Defeito.ExtremosForaDeOrdem] = (true, [Extremos("Extremos: o maior de loja.itens.pedido lido com outro valor, diferente do declarado.")]),
+        [Defeito.ExtremoComHerdeiras] = (true,
+        [
+            (nameof(SuiteFalsa.O_maior_valor_na_sessao_e_lido_como_a_copia_le), "Sessão: loja.pessoa.id lido na sessão com outro valor, diferente do declarado."),
+            Extremos("Extremos: o maior de loja.pessoa.id lido com outro valor, diferente do declarado."),
+        ]),
+        [Defeito.ExtremoConfereSoAPrimeira] = (true, [Extremos("Extremos: a coluna de texto loja.tipos.texto foi lida como inteira.")]),
         [Defeito.MaiorValorErrado] = (true, [MaiorValor("Maior valor: loja.itens.pedido lido 32, esperado 31.")]),
         [Defeito.MaiorValorSempreNulo] = (true, [MaiorValor("Maior valor: loja.itens.pedido lido nulo, esperado 31.")]),
         [Defeito.MaiorValorSoDaRaiz] = (true, [MaiorValor("Maior valor: loja.pedidos.id lido nulo, esperado 88.")]),
@@ -276,6 +310,7 @@ public sealed class SuiteDeConformidadeTestes
             (nameof(SuiteFalsa.A_leitura_que_falha_nao_filtra_nem_inutiliza_o_leitor), "Sessão: o leitor não leu depois de uma leitura que falhou (IncognitoException)."),
             (nameof(SuiteFalsa.A_seguranca_por_linha_faz_a_leitura_das_linhas_falhar), "Linhas: o leitor não leu depois de uma leitura das linhas que falhou (IncognitoException)."),
             (nameof(SuiteFalsa.A_coluna_inexistente_e_recusada_e_o_leitor_continua), "Linhas: o leitor não leu depois da recusa da coluna inexistente (IncognitoException)."),
+            Extremos("Extremos: o leitor não leu depois da recusa da coluna de texto (IncognitoException)."),
         ]),
         [Defeito.LeitoresNumaConexaoSo] = (true, [(nameof(SuiteFalsa.O_descarte_fecha_as_conexoes_da_sessao), "Sessão: origem: 1 conexões de leitura com a sessão viva, esperadas ao menos 3 (uma por leitor).")]),
         [Defeito.DescarteNaoFecha] = (true, [(nameof(SuiteFalsa.O_descarte_fecha_as_conexoes_da_sessao), "Sessão: origem: o descarte da sessão deixou conexões de leitura abertas.")]),
@@ -288,7 +323,11 @@ public sealed class SuiteDeConformidadeTestes
         [Defeito.IdadeNula] = (true, [(nameof(SuiteFalsa.A_idade_do_instante_e_lida), "Sessão: a idade do instante lida como nula, num banco que a mede.")]),
         [Defeito.TravadaInexistenteAceita] = (true, [(nameof(SuiteFalsa.A_travada_inexistente_e_recusada), "Sessão: a travada inexistente foi aceita, e não DialetoRecusouException.")]),
         [Defeito.SentinelaNaRecusaDaTravada] = (true, [(nameof(SuiteFalsa.A_travada_inexistente_e_recusada), "Sessão: a recusa da travada inexistente traz um sentinela.")]),
-        [Defeito.SessaoSoDaRaiz] = (true, [(nameof(SuiteFalsa.O_maior_valor_na_sessao_e_lido_como_a_copia_le), "Sessão: loja.pedidos.id lido na sessão nulo, diferente do declarado.")]),
+        [Defeito.SessaoSoDaRaiz] = (true,
+        [
+            (nameof(SuiteFalsa.O_maior_valor_na_sessao_e_lido_como_a_copia_le), "Sessão: loja.pedidos.id lido na sessão nulo, diferente do declarado."),
+            Extremos("Extremos: o maior de loja.pedidos.id lido nulo, diferente do declarado."),
+        ]),
         [Defeito.LeituraForaDoInstante] = (true,
         [
             (nameof(SuiteFalsa.As_linhas_sao_lidas_no_instante), "Linhas: a leitura de loja.itens viu a linha confirmada depois da abertura."),
@@ -546,6 +585,10 @@ public sealed class SuiteDeConformidadeTestes
     private static (string Teste, string Trecho) Transporte(string trecho) => (nameof(SuiteFalsa.A_identidade_informa_o_transporte), trecho);
 
     private static (string Teste, string Trecho) MaiorValor(string trecho) => (nameof(SuiteFalsa.O_maior_valor_e_lido_como_a_copia_le), trecho);
+
+    private static (string Teste, string Trecho) UltimosValores(string trecho) => (nameof(SuiteFalsa.Os_ultimos_valores_da_origem_sao_lidos_com_a_chamada), trecho);
+
+    private static (string Teste, string Trecho) Extremos(string trecho) => (nameof(SuiteFalsa.Os_extremos_sao_lidos_como_a_copia_le), trecho);
 
     private static (string Teste, string Trecho) Linhas(string trecho) => (nameof(SuiteFalsa.A_existencia_de_linhas_e_lida_como_a_copia_le), trecho);
 

@@ -100,6 +100,21 @@ public sealed class ReplanejamentoTestes
     }
 
     [Fact]
+    public async Task Maximo_da_sequence_mudado_depois_recusa_com_INC3005_so_com_o_nome_dela()
+    {
+        static EsquemaBanco ComMaximo(long maximo) => BancoFalso.Clonar(
+            Coerente(),
+            (nameof(EsquemaBanco.Sequences), Coerente().Sequences.Select(sequence => BancoFalso.Clonar(sequence, (nameof(SequenceEsquema.Maximo), maximo))).ToArray()));
+        var plano = await PlanejarAsync(ComCpf, Coerente(), ComMaximo(7_390_518));
+
+        var erro = Assert.Single(await RecusaAsync(plano, Coerente(), ComMaximo(7_390_519)));
+
+        Assert.Equal("INC3005", erro.Codigo);
+        Assert.Contains("(a sequence loja.clientes_id_seq do destino não é mais", erro.Mensagem, StringComparison.Ordinal);
+        Assert.DoesNotContain("73905", erro.Mensagem, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Chave_estrangeira_nova_e_trigger_desligada_no_destino_entram_na_carga_refeita_sem_recusa()
     {
         var comTrigger = Trocar(Coerente(), "clientes", tabela => BancoFalso.Clonar(tabela, (nameof(TabelaEsquema.Triggers), new[] { new TriggerEsquema { Nome = "auditoria", Ligada = true, Herdada = false } })));

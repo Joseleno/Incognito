@@ -58,6 +58,15 @@ FROM (VALUES
     ('estatística estendida', EXISTS (
         SELECT 1 FROM pg_catalog.pg_stats_ext s
         WHERE s.statistics_schemaname = 'loja' AND s.statistics_name = 'est_tipos' AND s.most_common_vals::text LIKE '%zqSENTINELAqz%')),
+    ('expressão de estatística estendida', EXISTS (
+        SELECT 1 FROM pg_catalog.pg_statistic_ext s
+        WHERE s.stxname = 'est_indexada_expressao' AND pg_catalog.pg_get_statisticsobjdef(s.oid) LIKE '%zqSENTINELAqz-estendida%')),
+    ('expressão de estatística estendida de materialized view', EXISTS (
+        SELECT 1 FROM pg_catalog.pg_statistic_ext s
+        WHERE s.stxname = 'est_visao' AND pg_catalog.pg_get_statisticsobjdef(s.oid) LIKE '%zqSENTINELAqz-visao-estendida%')),
+    ('expressão de índice de materialized view', EXISTS (
+        SELECT 1 FROM pg_catalog.pg_index i
+        WHERE i.indexrelid = 'loja.ix_visao_expressao'::regclass AND pg_catalog.pg_get_expr(i.indexprs, i.indrelid) LIKE '%zqSENTINELAqz-visao-indice%')),
     ('large object', EXISTS (
         SELECT 1 FROM pg_catalog.pg_largeobject_metadata l
         WHERE pg_catalog.convert_from(pg_catalog.lo_get(l.oid), 'UTF8') = 'zqSENTINELAqz')),

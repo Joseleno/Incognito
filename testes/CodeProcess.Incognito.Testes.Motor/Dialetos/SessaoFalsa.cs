@@ -367,17 +367,47 @@ internal sealed class LeitorDaSessaoFalso(DadosDoBancoFalso dados, DadosDoBancoF
             : LinhasFalsas.De(tabela, retrato, defeito);
     }
 
-    protected override Task<long?> LerMaiorValorAsyncCore(ReferenciaColuna coluna, CancellationToken cancelamento)
+    protected override Task<IReadOnlyList<long?>> LerExtremosAsyncCore(PedidoExtremos pedido, CancellationToken cancelamento)
     {
         try
         {
-            return Task.FromResult(Ler(coluna));
+            var lidos = pedido.Itens.Select((item, indice) => LerExtremo(pedido.Tabela, item, indice)).ToArray();
+            return Task.FromResult<IReadOnlyList<long?>>(defeito == Defeito.ExtremosForaDeOrdem ? [.. lidos.Reverse()] : lidos);
         }
         catch (Exception erro)
         {
             _morto = defeito == Defeito.LeitorMortoDepoisDaFalha;
-            return Task.FromException<long?>(erro);
+            return Task.FromException<IReadOnlyList<long?>>(erro);
         }
+    }
+
+    private long? LerExtremo(NomeObjeto tabela, ExtremoDeColuna item, int indice)
+    {
+        if (defeito == Defeito.ExtremoConfereSoAPrimeira && tabela.Nome == "tipos" && (item.Coluna != "texto" || indice > 0))
+        {
+            return 0;
+        }
+
+        // O maior, com a guarda e os defeitos da leitura, entre os outros valores da coluna.
+        var coluna = new ReferenciaColuna(tabela, item.Coluna);
+        if (Ler(coluna) is not { } maior)
+        {
+            return null;
+        }
+
+        if (defeito == Defeito.ExtremoComHerdeiras && tabela.Nome == "pessoa")
+        {
+            maior = 60;
+        }
+
+        var (minimo, maximo) = defeito switch
+        {
+            Defeito.ExtremoSemFaixa => (long.MinValue, long.MaxValue),
+            Defeito.ExtremoSemAPonta when item.Faixa.Maximo != long.MaxValue => (item.Faixa.Minimo, item.Faixa.Maximo - 1),
+            _ => (item.Faixa.Minimo, item.Faixa.Maximo),
+        };
+        long[] valores = [.. BancoFalso.OutrosValores(coluna).Append(maior).Where(valor => valor >= minimo && valor <= maximo)];
+        return valores.Length == 0 ? null : item.Extremo == Extremo.Maior || defeito == Defeito.ExtremoTrocado ? valores.Max() : valores.Min();
     }
 
     private long? Ler(ReferenciaColuna coluna)

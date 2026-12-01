@@ -239,7 +239,7 @@ internal static class ConsistenciaDoEsquema
         }
     }
 
-    // Os índices, CHECKs, exclusões e triggers da tabela, sem as regras de presença.
+    // Os índices, CHECKs, exclusões, triggers e os objetos com estatística da tabela, sem as regras de presença.
     private static IEnumerable<string> DosObjetos(TabelaEsquema tabela)
     {
         var nome = Nome(tabela.Nome);
@@ -311,6 +311,17 @@ internal static class ConsistenciaDoEsquema
         {
             yield return $"trigger {Nome(trigger.Nome)} de {nome} herdada fora de partição";
         }
+
+        // Pelo nome do objeto, nunca pelo texto dele ("a.b"."c" e "a"."b.c" são outras); a lista não informada nunca recusa.
+        foreach (var repetida in Repetidos((tabela.EstatisticasEstendidas ?? []).Select(estendida => estendida.Nome)))
+        {
+            yield return $"estatística estendida {Nome(repetida)} de {nome} repetida";
+        }
+
+        foreach (var repetido in Repetidos((tabela.IndicesDeExpressao ?? []).Select(indice => indice.Nome)))
+        {
+            yield return $"índice de expressão {Nome(repetido)} de {nome} repetido";
+        }
     }
 
     private static IEnumerable<string> DasSequences(EsquemaBanco esquema, Dictionary<NomeObjeto, TabelaEsquema> tabelas)
@@ -326,6 +337,16 @@ internal static class ConsistenciaDoEsquema
             {
                 yield return $"sequence {Nome(sequence.Nome)} usada pela coluna {Nome(coluna)}, que não existe";
             }
+
+            // Só o que se informa se contradiz: um nulo nunca recusa.
+            if (sequence is { Minimo: { } minimo, Maximo: { } maximo } && minimo > maximo)
+            {
+                yield return $"sequence {Nome(sequence.Nome)} com o mínimo acima do máximo";
+            }
+            else if (sequence is { Minimo: { } menor, Maximo: { } maior, Inicio: { } inicio } && (inicio < menor || inicio > maior))
+            {
+                yield return $"sequence {Nome(sequence.Nome)} com o início fora da faixa";
+            }
         }
     }
 
@@ -337,7 +358,9 @@ internal static class ConsistenciaDoEsquema
         foreach (var residual in esquema.ObjetosResiduais)
         {
             var nome = Nome(residual.Nome);
-            if (residual.Tipo != TipoObjetoResidual.VisaoMaterializada && (residual.DependeDe.Count > 0 || residual.DependenciasIncompletas is not null || residual.Populada is not null))
+            if (residual.Tipo != TipoObjetoResidual.VisaoMaterializada
+                && (residual.DependeDe.Count > 0 || residual.DependenciasIncompletas is not null || residual.Populada is not null || residual.LeTabelaEstrangeira is not null
+                    || residual.ColunasComEstatisticasDesligadas is not null || residual.EstatisticasEstendidas is not null || residual.IndicesDeExpressao is not null))
             {
                 yield return $"residual {nome} ({residual.Tipo}) com dependências ou marcas de materialized view";
             }
@@ -352,6 +375,22 @@ internal static class ConsistenciaDoEsquema
             else if (EmCiclo(residual, visoes))
             {
                 yield return $"residual {nome} numa dependência circular";
+            }
+
+            // Como nas tabelas: pelo nome do objeto, e a lista não informada nunca recusa.
+            foreach (var repetida in Repetidos(residual.ColunasComEstatisticasDesligadas ?? []))
+            {
+                yield return $"coluna com estatísticas desligadas {Nome(repetida)} do residual {nome} repetida";
+            }
+
+            foreach (var repetida in Repetidos((residual.EstatisticasEstendidas ?? []).Select(estendida => estendida.Nome)))
+            {
+                yield return $"estatística estendida {Nome(repetida)} do residual {nome} repetida";
+            }
+
+            foreach (var repetido in Repetidos((residual.IndicesDeExpressao ?? []).Select(indice => indice.Nome)))
+            {
+                yield return $"índice de expressão {Nome(repetido)} do residual {nome} repetido";
             }
         }
     }
@@ -373,6 +412,14 @@ internal static class ConsistenciaDoEsquema
             .Concat(Casar("da sequence", "de sequence", "lida", esquema.Sequences.Select(sequence => sequence.Nome), acesso.Sequences.Select(permissao => permissao.Nome), Nome)))
         {
             yield return problema;
+        }
+
+        foreach (var permissoes in acesso.Residuais)
+        {
+            if (permissoes.Tipo != TipoObjetoResidual.VisaoMaterializada && permissoes.PodeAtualizarEstatisticas is not null)
+            {
+                yield return $"permissões do objeto residual {Nome(permissoes.Nome)} ({permissoes.Tipo}) com estatísticas fora de materialized view";
+            }
         }
     }
 

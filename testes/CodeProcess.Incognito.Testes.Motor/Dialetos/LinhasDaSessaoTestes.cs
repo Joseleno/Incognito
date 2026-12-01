@@ -492,7 +492,7 @@ public sealed class LinhasDaSessaoTestes
 
         internal LeituraDeTeste? UltimaLeitura { get; private set; }
 
-        protected override Task<long?> LerMaiorValorAsyncCore(ReferenciaColuna coluna, CancellationToken cancelamento) => Task.FromResult<long?>(31);
+        protected override Task<IReadOnlyList<long?>> LerExtremosAsyncCore(PedidoExtremos pedido, CancellationToken cancelamento) => Task.FromResult<IReadOnlyList<long?>>([31]);
 
         protected override Task<LeituraTabela> AbrirTabelaAsyncCore(PedidoLeituraTabela pedido, CancellationToken cancelamento)
         {
