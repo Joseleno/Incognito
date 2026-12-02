@@ -1267,6 +1267,7 @@ internal sealed class DestinoFalso(string banco, LeitorEsquema? leitor, bool com
 {
     private readonly BloqueioFalso _bloqueio = new(BancoFalso.Estado(banco), defeito);
     private DiarioFalso? _diario;
+    private FinalizacaoFalsa? _finalizacao;
 
     public override LeitorEsquema Esquema { get; } = leitor ?? new LeitorDoDiarioFalso(BancoFalso.Diario(banco));
 
@@ -1283,6 +1284,8 @@ internal sealed class DestinoFalso(string banco, LeitorEsquema? leitor, bool com
     public override DiarioExecucao Diario => _diario ??= new DiarioFalso(BancoFalso.Diario(banco), _bloqueio, defeito);
 
     public override GravadorEmLote Gravador => _gravador;
+
+    public override FinalizacaoDestino Finalizacao => _finalizacao ??= new FinalizacaoFalsa(_bloqueio, completo);
 
     private readonly SessoesFalsas _sessoes = new(defeito);
     private readonly GravadorFalso _gravador = new(BancoFalso.Dados(banco), defeito);

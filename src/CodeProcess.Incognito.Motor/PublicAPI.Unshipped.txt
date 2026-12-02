@@ -783,3 +783,40 @@ CodeProcess.Incognito.Execucao.BloqueioDestinoException
 [INCX001]override CodeProcess.Incognito.Dialetos.ExtremoDeColuna.ToString() -> string!
 [INCX001]override CodeProcess.Incognito.Dialetos.PedidoExtremos.ToString() -> string!
 [INCX001]override CodeProcess.Incognito.Dialetos.UltimoValor.ToString() -> string!
+[INCX001]CodeProcess.Incognito.Dialetos.AlcanceLimpeza
+[INCX001]CodeProcess.Incognito.Dialetos.AlcanceLimpeza.SoONaoRefeito = 1 -> CodeProcess.Incognito.Dialetos.AlcanceLimpeza
+[INCX001]CodeProcess.Incognito.Dialetos.AlcanceLimpeza.Tudo = 0 -> CodeProcess.Incognito.Dialetos.AlcanceLimpeza
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas.ColunasNaoRefeitas.get -> System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.ReferenciaColuna!>!
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas.ColunasNaoRefeitas.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas.EstatisticasAtualizadas() -> void
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas.ObjetosNaoRefeitos.get -> System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.NomeObjeto!>!
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas.ObjetosNaoRefeitos.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas.SemLinhas.get -> System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.NomeObjeto!>!
+[INCX001]CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas.SemLinhas.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.FinalizacaoDestino
+[INCX001]CodeProcess.Incognito.Dialetos.FinalizacaoDestino.AjustarSequenceAsync(CodeProcess.Incognito.Dialetos.NomeObjeto! sequence, long valor, bool chamada, bool podeBaixar, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<bool>!
+[INCX001]CodeProcess.Incognito.Dialetos.FinalizacaoDestino.ApagarObjetosGrandesAsync(long? depoisDe, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<CodeProcess.Incognito.Dialetos.LoteApagado!>!
+[INCX001]CodeProcess.Incognito.Dialetos.FinalizacaoDestino.AtualizarEstatisticasAsync(CodeProcess.Incognito.Dialetos.NomeObjeto! alvo, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas!>!
+[INCX001]CodeProcess.Incognito.Dialetos.FinalizacaoDestino.AtualizarVisaoAsync(CodeProcess.Incognito.Dialetos.NomeObjeto! visao, bool comDados, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<CodeProcess.Incognito.Dialetos.SituacaoVisao>!
+[INCX001]CodeProcess.Incognito.Dialetos.FinalizacaoDestino.FinalizacaoDestino() -> void
+[INCX001]CodeProcess.Incognito.Dialetos.FinalizacaoDestino.LimparEstatisticasAsync(CodeProcess.Incognito.Dialetos.NomeObjeto! alvo, CodeProcess.Incognito.Dialetos.AlcanceLimpeza alcance, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.NomeObjeto!>!>!
+[INCX001]CodeProcess.Incognito.Dialetos.LoteApagado
+[INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.Apagados.get -> int
+[INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.Apagados.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.LoteApagado() -> void
+[INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.Ultimo.get -> long?
+[INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.Ultimo.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.SituacaoVisao
+[INCX001]CodeProcess.Incognito.Dialetos.SituacaoVisao.Adiada = 2 -> CodeProcess.Incognito.Dialetos.SituacaoVisao
+[INCX001]CodeProcess.Incognito.Dialetos.SituacaoVisao.Atualizada = 1 -> CodeProcess.Incognito.Dialetos.SituacaoVisao
+[INCX001]CodeProcess.Incognito.Dialetos.SituacaoVisao.Indefinida = 0 -> CodeProcess.Incognito.Dialetos.SituacaoVisao
+[INCX001]abstract CodeProcess.Incognito.Dialetos.DialetoDestino.Finalizacao.get -> CodeProcess.Incognito.Dialetos.FinalizacaoDestino!
+[INCX001]abstract CodeProcess.Incognito.Dialetos.FinalizacaoDestino.AjustarSequenceAsyncCore(CodeProcess.Incognito.Dialetos.NomeObjeto! sequence, long valor, bool chamada, bool podeBaixar, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<bool>!
+[INCX001]abstract CodeProcess.Incognito.Dialetos.FinalizacaoDestino.ApagarObjetosGrandesAsyncCore(long? depoisDe, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<CodeProcess.Incognito.Dialetos.LoteApagado!>!
+[INCX001]abstract CodeProcess.Incognito.Dialetos.FinalizacaoDestino.AtualizarEstatisticasAsyncCore(CodeProcess.Incognito.Dialetos.NomeObjeto! alvo, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas!>!
+[INCX001]abstract CodeProcess.Incognito.Dialetos.FinalizacaoDestino.AtualizarVisaoAsyncCore(CodeProcess.Incognito.Dialetos.NomeObjeto! visao, bool comDados, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<CodeProcess.Incognito.Dialetos.SituacaoVisao>!
+[INCX001]abstract CodeProcess.Incognito.Dialetos.FinalizacaoDestino.LimpaEstatisticas.get -> bool
+[INCX001]abstract CodeProcess.Incognito.Dialetos.FinalizacaoDestino.LimparEstatisticasAsyncCore(CodeProcess.Incognito.Dialetos.NomeObjeto! alvo, CodeProcess.Incognito.Dialetos.AlcanceLimpeza alcance, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<CodeProcess.Incognito.Dialetos.NomeObjeto!>!>!
+[INCX001]override CodeProcess.Incognito.Dialetos.EstatisticasAtualizadas.ToString() -> string!
+[INCX001]override CodeProcess.Incognito.Dialetos.LoteApagado.ToString() -> string!

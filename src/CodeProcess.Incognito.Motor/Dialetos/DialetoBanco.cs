@@ -10,8 +10,8 @@ namespace CodeProcess.Incognito.Dialetos;
 /// <para>
 /// As partes de metadados (<see cref="Esquema"/>, <see cref="Identidade"/>), a leitura agregada da origem
 /// (<see cref="DialetoOrigem.Dados"/>), a gravação do marcador e a leitura de existência do destino
-/// (<see cref="DialetoDestino.Marcador"/>, <see cref="DialetoDestino.Dados"/>) e o diário (<see cref="DialetoDestino.Diario"/>)
-/// usam a conexão de controle e não são chamadas em paralelo; o bloqueio de execução (<see cref="DialetoDestino.Bloqueio"/>) vive numa conexão dedicada; a
+/// (<see cref="DialetoDestino.Marcador"/>, <see cref="DialetoDestino.Dados"/>), o diário (<see cref="DialetoDestino.Diario"/>) e a
+/// finalização (<see cref="DialetoDestino.Finalizacao"/>) usam a conexão de controle e não são chamadas em paralelo; o bloqueio de execução (<see cref="DialetoDestino.Bloqueio"/>) vive numa conexão dedicada; a
 /// sessão de leitura (<see cref="AbrirLeituraAsync"/>) abre as próprias conexões, e a gravação (<see cref="DialetoDestino.Gravador"/>)
 /// também, uma por chamada.
 /// </para>
@@ -107,8 +107,8 @@ public abstract class DialetoOrigem : DialetoBanco
 
 /// <summary>
 /// O destino: esvaziado e gravado. Além das partes comuns, o bloqueio de execução, a gravação do marcador, a leitura de
-/// existência de linhas, o diário (com as restrições e as triggers) e a gravação das tabelas. Descartar o dialeto fecha as
-/// gravações vivas.
+/// existência de linhas, o diário (com as restrições e as triggers), a gravação das tabelas e a finalização. Descartar o dialeto
+/// fecha as gravações vivas.
 /// </summary>
 [Experimental(ContratoExperimental.Diagnostico)]
 public abstract class DialetoDestino : DialetoBanco
@@ -122,9 +122,15 @@ public abstract class DialetoDestino : DialetoBanco
     /// <summary>Se uma tabela do destino tem linhas, sem ler valor.</summary>
     public abstract LeitorDadosDestino Dados { get; }
 
-    /// <summary>O diário de execução, por onde passa toda alteração do esquema do destino.</summary>
+    /// <summary>
+    /// O diário de execução, por onde passa toda alteração do esquema do destino, salvo a estatística estendida que a finalização
+    /// recria igual numa transação só.
+    /// </summary>
     public abstract DiarioExecucao Diario { get; }
 
     /// <summary>O esvaziamento e a gravação das tabelas, cada chamada numa conexão própria.</summary>
     public abstract GravadorEmLote Gravador { get; }
+
+    /// <summary>A finalização: as sequences, os large objects, as materialized views e as estatísticas, depois da cópia.</summary>
+    public abstract FinalizacaoDestino Finalizacao { get; }
 }

@@ -29,15 +29,15 @@ internal enum LadoBanco
 /// escapada e cortada; uma subclasse, só com o código (a mensagem é virtual e rodaria código do dialeto); e qualquer outra,
 /// inclusive código fora da faixa, vira falha <c>INC3001</c> só com o tipo, a operação e o lado. Nas operações que tocam dado
 /// de coluna ou texto de quem administra o banco (o maior valor, a identidade com o marcador, a gravação do marcador, a
-/// existência de linhas no destino, o bloqueio e o diário), nem a recusa nem a <see cref="IncognitoException"/> de tipo
+/// existência de linhas no destino, o bloqueio, o diário, o valor atual das sequences e a finalização), nem a recusa nem a <see cref="IncognitoException"/> de tipo
 /// exato levam a mensagem: só o código. A concessão do bloqueio volta protegida (<see cref="ConcessaoProtegida"/>): a perda
 /// sai como <c>INC4001</c>, saída 1.
 /// </para>
 /// <para>
-/// O diário só trabalha com a concessão viva: cada operação recebe a concessão, o dialeto recebe o token do chamador ligado
+/// O diário e a finalização só trabalham com a concessão viva: cada operação recebe a concessão, o dialeto recebe o token do chamador ligado
 /// à perda do bloqueio, e a perda sai como <c>INC4001</c>, nunca como cancelamento do chamador. A recusa do dialeto no
-/// diário é falha (saída 1), porque ele só trabalha na execução. O que o dialeto devolve do diário é conferido: o que se
-/// contradiz é falha, nunca pulado.
+/// diário e na finalização é falha (saída 1), porque eles só trabalham na execução. O que o dialeto devolve neles é conferido:
+/// o que se contradiz é falha, nunca pulado.
 /// </para>
 /// <para>
 /// Da exceção original nunca se lê <see cref="Exception.Data"/>, <see cref="Exception.StackTrace"/>,

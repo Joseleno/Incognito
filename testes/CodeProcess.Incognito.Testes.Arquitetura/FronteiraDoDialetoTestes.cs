@@ -21,7 +21,7 @@ public sealed class FronteiraDoDialetoTestes
         typeof(LeitorEsquema), typeof(IdentidadeBanco), typeof(DialetoSql), typeof(LeitorDadosOrigem),
         typeof(LeitorDadosDestino), typeof(MarcadorDestino), typeof(BloqueioExecucao), typeof(ConcessaoBloqueio),
         typeof(DiarioExecucao), typeof(SessaoLeitura), typeof(LeitorDaSessao), typeof(LeituraTabela), typeof(LoteLinhas),
-        typeof(GravadorEmLote), typeof(GravacaoTabela),
+        typeof(GravadorEmLote), typeof(GravacaoTabela), typeof(FinalizacaoDestino),
     ];
 
     // As partes que só existem depois do conectar, que só o envoltório chama: ninguém mais as guarda.
@@ -30,7 +30,7 @@ public sealed class FronteiraDoDialetoTestes
         typeof(DialetoBanco), typeof(LeitorEsquema), typeof(IdentidadeBanco), typeof(DialetoSql), typeof(LeitorDadosOrigem),
         typeof(LeitorDadosDestino), typeof(MarcadorDestino), typeof(BloqueioExecucao), typeof(ConcessaoBloqueio),
         typeof(DiarioExecucao), typeof(SessaoLeitura), typeof(LeitorDaSessao), typeof(LeituraTabela), typeof(LoteLinhas),
-        typeof(GravadorEmLote), typeof(GravacaoTabela),
+        typeof(GravadorEmLote), typeof(GravacaoTabela), typeof(FinalizacaoDestino),
     ];
 
     [Fact]
@@ -66,6 +66,34 @@ public sealed class FronteiraDoDialetoTestes
         Assert.Contains(violacoes, violacao => violacao.Contains("Delegado chama LeitorEsquema.LerAsync", StringComparison.Ordinal));
         Assert.Contains(violacoes, violacao => violacao.Contains("_sql guarda DialetoSql", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Todo_tipo_abstrato_publico_do_contrato_e_ponto_de_extensao_vigiado()
+    {
+        // Um ponto de extensão novo que ficasse fora das listas passaria sem vigilância, e nada falharia. Nos dois sentidos, e
+        // com todos menos o provedor (que existe antes do conectar) entre as partes que ninguém mais guarda.
+        var abstratos = typeof(ProvedorDialeto).Assembly.GetTypes().Where(PontoDeExtensao).ToArray();
+        var foraDaLista = abstratos.Except(_extensoes).Select(tipo => tipo.Name).Order(StringComparer.Ordinal).ToArray();
+        var sobrando = _extensoes.Except(abstratos).Select(tipo => tipo.Name).Order(StringComparer.Ordinal).ToArray();
+        var semGuarda = abstratos.Where(tipo => tipo != typeof(ProvedorDialeto) && !_conectados.Any(conectado => conectado.IsAssignableFrom(tipo)))
+            .Select(tipo => tipo.Name).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.True(foraDaLista.Length == 0, $"Pontos de extensão do contrato sem vigilância: {string.Join(", ", foraDaLista)}.");
+        Assert.True(sobrando.Length == 0, $"Tipos vigiados que não são pontos de extensão do contrato: {string.Join(", ", sobrando)}.");
+        Assert.True(semGuarda.Length == 0, $"Partes conectadas que outro tipo do motor poderia guardar: {string.Join(", ", semGuarda)}.");
+
+        // Controle positivo: a seleção acha a classe abstrata visível, e deixa fora a estática, a concreta e a interna.
+        Assert.True(Estende(typeof(Abstrata)));
+        Assert.False(Estende(typeof(Estatica)));
+        Assert.False(Estende(typeof(Concreta)));
+        Assert.False(Estende(typeof(ChamaODialeto)));
+    }
+
+    // A classe abstrata visível do contrato, que o dialeto estende; a estática é abstrata e selada para a reflexão.
+    private static bool PontoDeExtensao(Type tipo) =>
+        Estende(tipo) && (tipo.Namespace == Contrato || tipo.Namespace?.StartsWith(Contrato + ".", StringComparison.Ordinal) == true);
+
+    private static bool Estende(Type tipo) => tipo is { IsVisible: true, IsClass: true, IsAbstract: true, IsSealed: false };
 
     // Fora do envoltório, todo tipo do motor é vigiado, salvo os tipos visíveis do contrato (e os gerados dentro deles); um
     // tipo interno com o namespace do contrato não fica isento.
@@ -128,6 +156,13 @@ public sealed class FronteiraDoDialetoTestes
         var atual = tipo.IsByRef || tipo.IsArray ? tipo.GetElementType()! : tipo;
         return _conectados.Any(conectado => conectado.IsAssignableFrom(atual)) || (atual.IsGenericType && atual.GetGenericArguments().Any(Conectado));
     }
+
+    // Os exemplos do controle positivo da seleção dos pontos de extensão.
+    public abstract class Abstrata;
+
+    public static class Estatica;
+
+    public sealed class Concreta;
 
     // Chama o dialeto como o motor nunca pode: num método assíncrono, numa lambda, por interpolação e guardando a parte.
     private static class ChamaODialeto

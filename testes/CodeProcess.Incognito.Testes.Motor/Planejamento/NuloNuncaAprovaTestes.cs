@@ -96,6 +96,7 @@ public sealed class NuloNuncaAprovaTestes
         ["IndiceUnico.Predicado"] = "nulo se o índice não é parcial",
         ["IndiceUnico.ReferenciasDasExpressoes"] = "nulo se o índice não tem elemento de expressão",
         ["LimiteComprimento.Valor"] = "nulo se o tipo não declara limite",
+        ["LoteApagado.Ultimo"] = "nulo no fim da varredura",
         ["MarcadorLido.GravadoEm"] = "só no válido",
         ["MarcadorLido.Identificador"] = "só no válido",
         ["TabelaEsquema.ChaveParticao"] = "A chave de partição de uma particionada, também da partição intermediária (que é particionada); nula nas outras",

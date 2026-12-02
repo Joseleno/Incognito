@@ -45,6 +45,15 @@ public enum Operacao
     ValidarChave,
     DescartarEntrada,
     EncerrarExecucao,
+
+    // A finalização.
+    ObterFinalizacao,
+    LimpaEstatisticas,
+    AjustarSequence,
+    ApagarObjetosGrandes,
+    AtualizarVisao,
+    AtualizarEstatisticas,
+    LimparEstatisticas,
 }
 
 /// <summary>
@@ -135,6 +144,45 @@ internal sealed class ProvedorDoPlanejar(EsquemaBanco? origem = null, EsquemaBan
 
     /// <summary>O que o diário faz antes de cada operação, com o token que recebeu (esperar, perder o bloqueio).</summary>
     internal Func<Operacao, CancellationToken, Task>? NoDiario { get; init; }
+
+    /// <summary>O que a finalização faz antes de cada operação, com o token que recebeu (esperar, perder o bloqueio).</summary>
+    internal Func<Operacao, CancellationToken, Task>? NaFinalizacao { get; init; }
+
+    /// <summary>Se o destino não tem a finalização (a parte vem nula).</summary>
+    internal bool SemFinalizacao { get; init; }
+
+    /// <summary>Se o banco do destino limpa estatísticas.</summary>
+    internal bool LimpaEstatisticas { get; init; } = true;
+
+    /// <summary>O que o ajuste da sequence devolve.</summary>
+    internal bool Ajustou { get; init; } = true;
+
+    /// <summary>Os ajustes pedidos, na ordem.</summary>
+    internal List<(NomeObjeto Sequence, long Valor, bool Chamada, bool PodeBaixar)> Ajustes { get; } = [];
+
+    /// <summary>O lote de large objects devolvido; o fim da varredura por padrão.</summary>
+    internal LoteApagado Lote { get; init; } = new() { Apagados = 0, Ultimo = null };
+
+    /// <summary>Os pontos de partida dos lotes pedidos, na ordem.</summary>
+    internal List<long?> DepoisDe { get; } = [];
+
+    /// <summary>As views pedidas, na ordem.</summary>
+    internal List<(NomeObjeto Visao, bool ComDados)> Atualizadas { get; } = [];
+
+    /// <summary>Os objetos analisados, na ordem.</summary>
+    internal List<NomeObjeto> Analisados { get; } = [];
+
+    /// <summary>As limpezas pedidas, na ordem.</summary>
+    internal List<(NomeObjeto Alvo, AlcanceLimpeza Alcance)> Limpezas { get; } = [];
+
+    /// <summary>A situação da view devolvida.</summary>
+    internal SituacaoVisao Visao { get; init; } = SituacaoVisao.Atualizada;
+
+    /// <summary>O que a atualização das estatísticas devolve.</summary>
+    internal EstatisticasAtualizadas Estatisticas { get; init; } = new() { SemLinhas = [], ColunasNaoRefeitas = [], ObjetosNaoRefeitos = [] };
+
+    /// <summary>O que a limpeza das estatísticas não limpou.</summary>
+    internal IReadOnlyList<NomeObjeto> NaoLimpas { get; init; } = [];
 
     /// <summary>O gravador do destino, para os testes da cópia; sem ele, a gravação não existe.</summary>
     internal GravadorEmLote? Gravador { get; init; }
@@ -246,6 +294,7 @@ internal sealed class DestinoDoPlanejar(ProvedorDoPlanejar provedor) : DialetoDe
     private readonly MarcadorDestino _marcador = new MarcadorDoPlanejar(provedor);
     private readonly LeitorDadosDestino _dados = new DadosDestinoDoPlanejar(provedor);
     private readonly DiarioExecucao _diario = new DiarioDoPlanejar(provedor);
+    private readonly FinalizacaoDestino _finalizacao = new FinalizacaoDoPlanejar(provedor);
 
     public override LeitorEsquema Esquema => provedor.Obter(Operacao.ObterEsquema, true, _esquema);
 
@@ -262,6 +311,8 @@ internal sealed class DestinoDoPlanejar(ProvedorDoPlanejar provedor) : DialetoDe
     public override DiarioExecucao Diario => provedor.Obter(Operacao.ObterDiario, true, _diario);
 
     public override GravadorEmLote Gravador => provedor.Gravador ?? throw new NotSupportedException();
+
+    public override FinalizacaoDestino Finalizacao => provedor.Obter(Operacao.ObterFinalizacao, true, provedor.SemFinalizacao ? null! : _finalizacao);
 
     // O planejar não lê em sessão.
     protected override Task<SessaoLeitura> AbrirLeituraAsyncCore(PedidoLeitura pedido, CancellationToken cancelamento) => throw new NotSupportedException();
@@ -552,5 +603,80 @@ internal sealed class DiarioDoPlanejar(ProvedorDoPlanejar provedor) : DiarioExec
         }
 
         return await provedor.Executar(operacao, destino: true, resultado, cancelamento);
+    }
+}
+
+// A finalização do planejar e do envoltório: cada operação entra nas chamadas, lança ou espera sob comando e devolve o que o
+// provedor manda.
+internal sealed class FinalizacaoDoPlanejar(ProvedorDoPlanejar provedor) : FinalizacaoDestino
+{
+    public override bool LimpaEstatisticas => provedor.Obter(Operacao.LimpaEstatisticas, true, provedor.LimpaEstatisticas);
+
+    public override string ToString() => throw new InvalidOperationException(ProvedorDoPlanejar.Sentinela);
+
+    public override bool Equals(object? obj) => throw new InvalidOperationException(ProvedorDoPlanejar.Sentinela);
+
+    public override int GetHashCode() => throw new InvalidOperationException(ProvedorDoPlanejar.Sentinela);
+
+    protected override Task<bool> AjustarSequenceAsyncCore(NomeObjeto sequence, long valor, bool chamada, bool podeBaixar, CancellationToken cancelamento) =>
+        Fazer(
+            Operacao.AjustarSequence,
+            () =>
+            {
+                provedor.Ajustes.Add((sequence, valor, chamada, podeBaixar));
+                return provedor.Ajustou;
+            },
+            cancelamento);
+
+    protected override Task<LoteApagado> ApagarObjetosGrandesAsyncCore(long? depoisDe, CancellationToken cancelamento) =>
+        Fazer(
+            Operacao.ApagarObjetosGrandes,
+            () =>
+            {
+                provedor.DepoisDe.Add(depoisDe);
+                return provedor.Lote;
+            },
+            cancelamento);
+
+    protected override Task<SituacaoVisao> AtualizarVisaoAsyncCore(NomeObjeto visao, bool comDados, CancellationToken cancelamento) =>
+        Fazer(
+            Operacao.AtualizarVisao,
+            () =>
+            {
+                provedor.Atualizadas.Add((visao, comDados));
+                return provedor.Visao;
+            },
+            cancelamento);
+
+    protected override Task<EstatisticasAtualizadas> AtualizarEstatisticasAsyncCore(NomeObjeto alvo, CancellationToken cancelamento) =>
+        Fazer(
+            Operacao.AtualizarEstatisticas,
+            () =>
+            {
+                provedor.Analisados.Add(alvo);
+                return provedor.Estatisticas;
+            },
+            cancelamento);
+
+    protected override Task<IReadOnlyList<NomeObjeto>> LimparEstatisticasAsyncCore(NomeObjeto alvo, AlcanceLimpeza alcance, CancellationToken cancelamento) =>
+        Fazer(
+            Operacao.LimparEstatisticas,
+            () =>
+            {
+                provedor.Limpezas.Add((alvo, alcance));
+                return provedor.NaoLimpas;
+            },
+            cancelamento);
+
+    // Sem espera pedida, chama direto: a exceção síncrona do provedor sai antes da tarefa.
+    private Task<T> Fazer<T>(Operacao operacao, Func<T> resultado, CancellationToken cancelamento)
+    {
+        return provedor.NaFinalizacao is { } antes ? Depois(antes) : provedor.Executar(operacao, destino: true, resultado, cancelamento);
+
+        async Task<T> Depois(Func<Operacao, CancellationToken, Task> esperar)
+        {
+            await esperar(operacao, cancelamento);
+            return await provedor.Executar(operacao, destino: true, resultado, cancelamento);
+        }
     }
 }

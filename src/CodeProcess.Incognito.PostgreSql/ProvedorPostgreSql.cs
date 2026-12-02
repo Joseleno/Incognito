@@ -118,6 +118,8 @@ internal sealed class DestinoPostgreSql : DialetoDestino
 
     public override GravadorEmLote Gravador => _gravador;
 
+    public override FinalizacaoDestino Finalizacao { get; } = new FinalizacaoPostgreSql();
+
     protected override Task<SessaoLeitura> AbrirLeituraAsyncCore(PedidoLeitura pedido, CancellationToken cancelamento) => Sessoes.AbrirAsync(pedido, cancelamento);
 
     // As gravações vivas, as sessões de leitura vivas e a concessão viva são fechadas antes da fonte de que as conexões

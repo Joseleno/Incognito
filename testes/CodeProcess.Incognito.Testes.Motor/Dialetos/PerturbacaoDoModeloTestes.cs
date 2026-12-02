@@ -52,7 +52,7 @@ public sealed class PerturbacaoDoModeloTestes
     public void Todos_os_tipos_publicos_do_esquema_sao_perturbados()
     {
         // Os tipos com propriedades init do contrato (também aninhados, structs e em sub-namespaces), fora a identidade, o
-        // transporte e o marcador dela, o diário e os pedidos de leitura e de gravação (que não são esquema, e têm fatos e defeitos próprios), as exceções (o HelpLink e o Source da
+        // transporte e o marcador dela, o diário, os pedidos de leitura e de gravação e os resultados da finalização (que não são esquema, e têm fatos e defeitos próprios), as exceções (o HelpLink e o Source da
         // Exception têm set) e o próprio contrato.
         var espaco = typeof(EsquemaBanco).Namespace!;
         var doModelo = typeof(EsquemaBanco).Assembly.GetTypes()
@@ -63,6 +63,7 @@ public sealed class PerturbacaoDoModeloTestes
             .Where(tipo => tipo != typeof(EstadoDiario) && tipo != typeof(ExecucaoLida) && tipo != typeof(EntradaDiario) && tipo != typeof(TriggerDoDiario) && tipo != typeof(PedidoLeitura))
             .Where(tipo => tipo != typeof(PedidoLeituraTabela) && tipo != typeof(ColunaConvertida) && tipo != typeof(PedidoGravacao))
             .Where(tipo => tipo != typeof(UltimoValor) && tipo != typeof(PedidoExtremos) && tipo != typeof(ExtremoDeColuna))
+            .Where(tipo => tipo != typeof(LoteApagado) && tipo != typeof(EstatisticasAtualizadas))
             .Select(tipo => tipo.Name)
             .Order(StringComparer.Ordinal);
 
