@@ -562,12 +562,13 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
         " OR (SELECT pg_catalog.pg_has_role(b.datdba, 'USAGE') FROM pg_catalog.pg_database b WHERE b.datname = pg_catalog.current_database()))";
 
     // As permissões nas materialized views (limpar é atualizá-las, e as estatísticas) e nas sequences (ajustar é o setval, que
-    // exige UPDATE; ler o valor atual exige SELECT), com o USAGE no esquema e nulas para o objeto que sumiu.
+    // exige UPDATE, comparado com o valor atual, que exige SELECT; ler o valor atual exige SELECT), com o USAGE no esquema e
+    // nulas para o objeto que sumiu.
     private const string ConsultaAcessoDosObjetosInicio = """
         SELECT n.nspname AS esquema, c.relname AS nome, c.relkind = 'S' AS sequence,
                pg_catalog.has_table_privilege(c.oid, 'SELECT') IS NULL AS sumida,
                pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE') AS uso,
-               CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(c.oid, 'UPDATE') ELSE
+               CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(c.oid, 'UPDATE') AND pg_catalog.has_sequence_privilege(c.oid, 'SELECT') ELSE
         """;
 
     private const string ConsultaAcessoDosObjetosMeio = """

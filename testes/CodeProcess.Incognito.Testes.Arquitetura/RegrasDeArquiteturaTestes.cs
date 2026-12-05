@@ -526,7 +526,7 @@ public sealed class RegrasDeArquiteturaTestes
         Assert.Contains("$\"SELECT EXISTS (SELECT FROM {citada})\"", doDestino, StringComparison.Ordinal);
         Assert.Equal(2, deTabela.Count(daFinalizacao));
         Assert.Contains("$\"CREATE STATISTICS {citada} ({tipos}) ON {colunas} FROM {CitacaoPostgreSql.Citar(tabela)}\"", daFinalizacao, StringComparison.Ordinal);
-        Assert.Contains("$\"SELECT pg_catalog.setval($1::pg_catalog.regclass, $2, $3) IS NOT NULL FROM {citada} s WHERE $4 OR {adiante} OR s.last_value = $2 AND $3 AND NOT s.is_called\"", daFinalizacao, StringComparison.Ordinal);
+        Assert.Contains("$\"SELECT pg_catalog.setval($1::pg_catalog.regclass, $2, $3) IS NOT NULL FROM {citada} s, pg_catalog.pg_sequence q WHERE q.seqrelid = $1 AND ($4 OR ($2::pg_catalog.numeric + CASE WHEN $3 THEN q.seqincrement ELSE 0 END - s.last_value - CASE WHEN s.is_called THEN q.seqincrement ELSE 0 END) * q.seqincrement > 0)\"", daFinalizacao, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -541,9 +541,8 @@ public sealed class RegrasDeArquiteturaTestes
         Assert.Empty(ComandosForaDosAprovados(codigo));
         Assert.All(_comandosDaFinalizacao, comando => Assert.Equal(1, CultureInvariantCount(codigo, comando)));
         Assert.Contains("var forma = tabela && conexao.Versao >= 180000 ? \"ANALYZE ONLY\" : \"ANALYZE\";", codigo, StringComparison.Ordinal);
-        Assert.Contains("var adiante = sobe ? \"s.last_value < $2\" : \"s.last_value > $2\";", codigo, StringComparison.Ordinal);
 
-        // A forma e a comparação do ajuste recebem valor uma vez só, na declaração acima.
+        // A forma recebe valor uma vez só, na declaração acima.
         Assert.All(_variaveisDosComandos, nome => Assert.Equal(1, Regex.Count(codigo, $@"\b{nome}\s*(?:\?\?|[-+*/])?=(?!=)", RegexOptions.None, TimeSpan.FromSeconds(1))));
     }
 
@@ -845,14 +844,13 @@ public sealed class RegrasDeArquiteturaTestes
             .Concat(tipo.GetNestedTypes(Todos).SelectMany(TiposDaAssinatura));
     }
 
-    // O arquivo C# sem as linhas de comentário.
     // As variáveis que entram nos comandos da finalização sem ser nome citado.
-    private static readonly string[] _variaveisDosComandos = ["forma", "adiante"];
+    private static readonly string[] _variaveisDosComandos = ["forma"];
 
     // Os comandos que a finalização monta com interpolação, exatos.
     private static readonly string[] _comandosDaFinalizacao =
     [
-        "$\"SELECT pg_catalog.setval($1::pg_catalog.regclass, $2, $3) IS NOT NULL FROM {citada} s WHERE $4 OR {adiante} OR s.last_value = $2 AND $3 AND NOT s.is_called\"",
+        "$\"SELECT pg_catalog.setval($1::pg_catalog.regclass, $2, $3) IS NOT NULL FROM {citada} s, pg_catalog.pg_sequence q WHERE q.seqrelid = $1 AND ($4 OR ($2::pg_catalog.numeric + CASE WHEN $3 THEN q.seqincrement ELSE 0 END - s.last_value - CASE WHEN s.is_called THEN q.seqincrement ELSE 0 END) * q.seqincrement > 0)\"",
         "$\"REFRESH MATERIALIZED VIEW {CitacaoPostgreSql.Citar(visao)} WITH {(comDados ? \"DATA\" : \"NO DATA\")}\"",
         "$\"{forma} {CitacaoPostgreSql.Citar(alvo)}\"",
         "$\"DROP STATISTICS {citada}\"",
@@ -896,6 +894,7 @@ public sealed class RegrasDeArquiteturaTestes
         return usos;
     }
 
+    // O arquivo C# sem as linhas de comentário.
     private static string SemComentarios(string fonte) => string.Join("\n", fonte.Split('\n').Where(linha => !linha.TrimStart().StartsWith("//", StringComparison.Ordinal)));
 
     // Os trechos proibidos de um arquivo C#, sem as linhas de comentário e sem as formas permitidas.

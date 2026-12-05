@@ -13,9 +13,9 @@ namespace CodeProcess.Incognito.Dialetos.PostgreSql;
 /// </remarks>
 internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioPostgreSql bloqueio, Action lancarSeDescartado) : FinalizacaoDestino
 {
-    // A sequence pelo nome: o oid, se o valor cabe na faixa dela e o sentido do incremento.
+    // A sequence pelo nome: o oid e se o valor cabe na faixa dela.
     private const string Sequence = """
-        SELECT c.oid, $3 BETWEEN q.seqmin AND q.seqmax, q.seqincrement > 0
+        SELECT c.oid, $3 BETWEEN q.seqmin AND q.seqmax
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         JOIN pg_catalog.pg_sequence q ON q.seqrelid = c.oid
@@ -46,22 +46,25 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
         WHERE pg_catalog.pg_has_role((SELECT d.datdba FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database()), 'USAGE')
         """;
 
-    // A materialized view pelo nome, se existe, se ela lê, direto ou por outra view, uma tabela estrangeira ou uma
-    // particionada ou mãe de herança com uma estrangeira embaixo, e se ela lê outra materialized view ainda não populada. O
-    // que uma função lê não aparece aqui: a recusa do servidor (RecusarEstrangeiraAsync) cobre a estrangeira.
+    // A materialized view pelo nome, se existe, se ela lê, direto ou por uma view comum, uma tabela estrangeira ou uma
+    // particionada ou mãe de herança com uma estrangeira embaixo, e se ela lê outra materialized view ainda não populada. A
+    // outra materialized view lida é só os dados guardados nela: o que ela lê fica de fora, como no leitor de esquema. Só a
+    // regra de SELECT de cada view comum (as de escrita não são lidas). O que uma função lê não aparece aqui: a recusa do
+    // servidor (RecusarEstrangeiraAsync) cobre a estrangeira.
     private const string Visao = """
-        WITH RECURSIVE lidas (oid) AS (
-            SELECT c.oid
+        WITH RECURSIVE lidas (oid, inicio) AS (
+            SELECT c.oid, true
             FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind = 'm'
             UNION
-            SELECT p.oid
+            SELECT p.oid, false
             FROM lidas l, LATERAL (
                 SELECT d.refobjid
                 FROM pg_catalog.pg_rewrite r
                 JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND d.objid = r.oid
-                WHERE r.ev_class = l.oid AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid <> l.oid
+                WHERE r.ev_class = l.oid AND r.ev_type = '1' AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid <> l.oid
+                  AND (l.inicio OR EXISTS (SELECT FROM pg_catalog.pg_class v WHERE v.oid = l.oid AND v.relkind = 'v'))
                 UNION ALL
                 SELECT i.inhrelid FROM pg_catalog.pg_inherits i WHERE i.inhparent = l.oid) p (oid))
         SELECT EXISTS (SELECT FROM lidas), EXISTS (SELECT FROM lidas l JOIN pg_catalog.pg_class c ON c.oid = l.oid WHERE c.relkind = 'f'),
@@ -209,7 +212,9 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
     public override bool LimpaEstatisticas => conexao.Versao >= 180000;
 
     // O "nunca baixar" fica no mesmo comando, no servidor: o valor atual não chega ao processo, e a janela entre ler e
-    // ajustar é a menor possível. O valor vai como parâmetro; o setval devolve só se ajustou.
+    // ajustar é a menor possível. A ordem é a do próximo valor que sairia (o valor, mais um passo se já saiu), dos dois
+    // lados, no sentido do incremento lido no mesmo comando, em numeric (sem estouro); o mesmo ponto não muda nada. O valor
+    // vai como parâmetro; o setval devolve só se ajustou.
     protected override Task<bool> AjustarSequenceAsyncCore(NomeObjeto sequence, long valor, bool chamada, bool podeBaixar, CancellationToken cancelamento) =>
         NaTransacaoAsync(
             sequence,
@@ -217,7 +222,6 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
             async transacao =>
             {
                 uint oid;
-                bool sobe;
                 await using (var ler = TransacaoNoControle.Comando(conexao, Sequence, transacao, sequence.Esquema, sequence.Nome, valor))
                 {
                     await using var leitor = await ler.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
@@ -232,14 +236,12 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
                     }
 
                     oid = leitor.GetFieldValue<uint>(0);
-                    sobe = leitor.GetBoolean(2);
                 }
 
                 var citada = CitacaoPostgreSql.Citar(sequence);
-                var adiante = sobe ? "s.last_value < $2" : "s.last_value > $2";
                 await using var ajustar = TransacaoNoControle.Comando(
                     conexao,
-                    $"SELECT pg_catalog.setval($1::pg_catalog.regclass, $2, $3) IS NOT NULL FROM {citada} s WHERE $4 OR {adiante} OR s.last_value = $2 AND $3 AND NOT s.is_called",
+                    $"SELECT pg_catalog.setval($1::pg_catalog.regclass, $2, $3) IS NOT NULL FROM {citada} s, pg_catalog.pg_sequence q WHERE q.seqrelid = $1 AND ($4 OR ($2::pg_catalog.numeric + CASE WHEN $3 THEN q.seqincrement ELSE 0 END - s.last_value - CASE WHEN s.is_called THEN q.seqincrement ELSE 0 END) * q.seqincrement > 0)",
                     transacao,
                     oid,
                     valor,

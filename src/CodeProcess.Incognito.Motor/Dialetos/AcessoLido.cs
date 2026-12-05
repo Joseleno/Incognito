@@ -186,8 +186,9 @@ public sealed class PermissoesSequence
     public required NomeObjeto Nome { get => _nome; init => _nome = value ?? throw new ArgumentNullException(nameof(Nome)); }
 
     /// <summary>
-    /// Se o login ajusta o próximo valor da sequence depois da carga (no PostgreSQL, <c>setval</c>, que exige <c>UPDATE</c> na
-    /// sequence). Nulo: não informado ou a sequence sumiu, o pior caso.
+    /// Se o login ajusta o próximo valor da sequence depois da carga, comparado com o atual para nunca baixar (no PostgreSQL,
+    /// <c>setval</c>, que exige <c>UPDATE</c> na sequence, e a leitura do valor atual, que exige <c>SELECT</c>). Nulo: não
+    /// informado ou a sequence sumiu, o pior caso.
     /// </summary>
     public bool? PodeAjustar { get; init; }
 

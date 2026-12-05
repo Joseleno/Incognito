@@ -156,7 +156,9 @@ public abstract class FinalizacaoDestino
     /// ainda não chamado fica atrás do mesmo valor já chamado, e o ajuste que só o marca como chamado anda para a frente.
     /// </param>
     /// <param name="cancelamento">Cancela o ajuste.</param>
-    /// <returns>Se a sequence foi ajustada; falso só quando <paramref name="podeBaixar"/> é falso e ela já estava adiante.</returns>
+    /// <returns>
+    /// Se a sequence foi ajustada; falso só quando <paramref name="podeBaixar"/> é falso e ela já estava no mesmo ponto ou adiante.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Sequence nula.</exception>
     /// <exception cref="InvalidOperationException">Esta instância não tem a concessão viva do bloqueio, ou outra operação está em curso.</exception>
     /// <exception cref="OperationCanceledException">Cancelado pelo chamador.</exception>

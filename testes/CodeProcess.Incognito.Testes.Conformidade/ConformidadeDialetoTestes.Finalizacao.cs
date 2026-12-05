@@ -168,8 +168,11 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>
         var finalizacao = banco.Destino.Finalizacao;
         foreach (var caso in new[] { casos.Ascendente, casos.Descendente })
         {
-            // Atrás no sentido do incremento, e o mesmo valor ainda por sair, que é atrás do que já saiu.
-            foreach (var (valor, chamada) in new[] { (caso.Valor - caso.Incremento, true), (caso.Valor, false), (caso.Valor, true) })
+            // A ordem é a do próximo valor que sairia. Atrás no sentido do incremento; o mesmo valor ainda por sair, que é atrás
+            // do que já saiu; o mesmo próximo valor por outro caminho; e, onde o passo é maior que um, um valor entre dois passos
+            // ainda por sair, que fica atrás do próximo.
+            var umaUnidade = caso.Valor + Math.Sign(caso.Incremento);
+            foreach (var (valor, chamada) in new[] { (caso.Valor - caso.Incremento, true), (caso.Valor, false), (caso.Valor, true), (caso.Valor + caso.Incremento, false), (umaUnidade, false) })
             {
                 Assert.False(await finalizacao.AjustarSequenceAsync(caso.Sequence, valor, chamada, podeBaixar: false, cancelamento), $"Ajuste: {caso.Sequence} foi ajustada sem estar adiante.");
                 await ConferirSequenceAsync(banco, caso.Sequence, caso.Valor, caso.Chamada, "depois de um ajuste que não estava adiante");

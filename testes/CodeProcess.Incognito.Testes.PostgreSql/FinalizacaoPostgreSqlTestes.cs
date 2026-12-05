@@ -66,6 +66,42 @@ public sealed class FinalizacaoPostgreSqlTestes(ServidorPostgreSql servidor)
 
     [Fact]
     [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task A_permissao_de_ajustar_lida_e_a_que_o_ajuste_aceita()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = await servidor.CriarBancoDaFinalizacaoAsync(cancelamento);
+        try
+        {
+            // O ajuste compara com o valor atual: a sequence que o login só atualiza não se ajusta, e o plano não pode contar com
+            // ela. Cada uma ajustada adiante, dentro da faixa.
+            await using var destino = await ConectarAsync(banco);
+            var acesso = (await destino.Esquema.LerAsync(cancelamento)).Acesso;
+            Assert.NotNull(acesso);
+            await using var concessao = (await destino.Bloqueio.TentarAdquirirAsync(cancelamento))!;
+            (string Sequence, long Valor, bool Ajusta)[] casos =
+            [
+                ("seq_sobe", 50_000, true),
+                ("seq_desce", -50_000, true),
+                ("seq_recomecada", 50_000, true),
+                ("seq_alheia", 50_000, false),
+                ("seq_so_atualiza", 50_000, false),
+            ];
+            foreach (var (nome, valor, ajusta) in casos)
+            {
+                var sequence = new NomeObjeto("fin", nome);
+                var lida = Assert.Single(acesso.Sequences, permissao => permissao.Nome.Equals(sequence)).PodeAjustar;
+                var ajustou = await Record.ExceptionAsync(() => destino.Finalizacao.AjustarSequenceAsync(sequence, valor, chamada: true, podeBaixar: false, cancelamento)) is null;
+                Assert.Equal((nome, (bool?)ajusta, ajusta), (nome, lida, ajustou));
+            }
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
     public async Task Cada_recusa_da_visao_tem_o_codigo_dela()
     {
         var cancelamento = TestContext.Current.CancellationToken;
@@ -116,6 +152,48 @@ public sealed class FinalizacaoPostgreSqlTestes(ServidorPostgreSql servidor)
 
             // Sem dados, nada é lido.
             Assert.Equal(SituacaoVisao.Atualizada, await destino.Finalizacao.AtualizarVisaoAsync(new("fin", "v_por_funcao"), comDados: false, cancelamento));
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task A_view_que_le_outra_materialized_view_so_le_os_dados_guardados_nela()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = await servidor.CriarBancoDaFinalizacaoAsync(cancelamento);
+        try
+        {
+            // A atualização lê os dados guardados na materialized view lida, nunca o que ela lê. A v_sobre_remota lê a v_remota
+            // (que lê a estrangeira e está sem dados): espera por ela, e sem dados nada é lido. A v_lastval_sobre lê a v_meio,
+            // populada, sobre a v_fundo, esvaziada depois: o lastval sem valor na sessão é falha dela, não adiamento. A
+            // v_sobre_comum lê uma view comum que só escreve na estrangeira, por uma regra de INSERT que a atualização não usa.
+            await servidor.ExecutarAsync(
+                banco,
+                """
+                SET ROLE incognito_dono;
+                CREATE MATERIALIZED VIEW fin.v_sobre_remota AS SELECT a FROM fin.v_remota WITH NO DATA;
+                CREATE MATERIALIZED VIEW fin.v_fundo AS SELECT id FROM fin.fonte;
+                CREATE MATERIALIZED VIEW fin.v_meio AS SELECT id FROM fin.v_fundo;
+                REFRESH MATERIALIZED VIEW fin.v_fundo WITH NO DATA;
+                CREATE MATERIALIZED VIEW fin.v_lastval_sobre AS SELECT pg_catalog.lastval() AS n, (SELECT pg_catalog.count(*) FROM fin.v_meio) AS m WITH NO DATA;
+                CREATE VIEW fin.v_comum AS SELECT id, nome FROM fin.fonte;
+                CREATE RULE v_comum_insere AS ON INSERT TO fin.v_comum DO INSTEAD INSERT INTO fin.remota VALUES (NEW.nome);
+                CREATE MATERIALIZED VIEW fin.v_sobre_comum AS SELECT id FROM fin.v_comum WITH NO DATA;
+                RESET ROLE;
+                """,
+                cancelamento);
+            await using var destino = await ConectarAsync(banco);
+            await using var concessao = (await destino.Bloqueio.TentarAdquirirAsync(cancelamento))!;
+            Assert.Equal(SituacaoVisao.Adiada, await destino.Finalizacao.AtualizarVisaoAsync(new("fin", "v_sobre_remota"), comDados: true, cancelamento));
+            Assert.Equal(SituacaoVisao.Atualizada, await destino.Finalizacao.AtualizarVisaoAsync(new("fin", "v_sobre_remota"), comDados: false, cancelamento));
+            var falha = await Assert.ThrowsAsync<IncognitoException>(() => destino.Finalizacao.AtualizarVisaoAsync(new("fin", "v_lastval_sobre"), comDados: true, cancelamento));
+            Assert.Equal("INC3149", falha.Codigo);
+            Assert.Null(falha.InnerException);
+            Assert.Equal(SituacaoVisao.Atualizada, await destino.Finalizacao.AtualizarVisaoAsync(new("fin", "v_sobre_comum"), comDados: true, cancelamento));
         }
         finally
         {

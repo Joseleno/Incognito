@@ -335,6 +335,7 @@ public enum Defeito
     GravacaoNaoAtomicaInventa,
     AjusteSemAChamada,
     AjusteBaixaSemPoder,
+    AjusteComparaOValor,
     AjusteForaDaFaixa,
     AjusteSemPermissao,
     LoteApagaAlheio,

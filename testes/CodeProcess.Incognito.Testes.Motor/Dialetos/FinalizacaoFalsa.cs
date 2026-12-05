@@ -576,8 +576,13 @@ internal sealed class EstadoDaFinalizacaoFalsa
                 throw new IncognitoException("INC3399", "O ajuste não cabe na faixa da sequence.");
             }
 
-            var adiante = faixa.Incremento > 0 ? atual.Valor < valor : atual.Valor > valor;
-            if (!podeBaixar && defeito != Defeito.AjusteBaixaSemPoder && !adiante && !(atual.Valor == valor && chamada && !atual.Chamada))
+            // A ordem é a do próximo valor que sairia: o valor, mais um passo se já saiu.
+            var proximo = (Int128)atual.Valor + (atual.Chamada ? faixa.Incremento : 0);
+            var pedido = (Int128)valor + (chamada ? faixa.Incremento : 0);
+            var adiante = defeito == Defeito.AjusteComparaOValor
+                ? (faixa.Incremento > 0 ? atual.Valor < valor : atual.Valor > valor) || (atual.Valor == valor && chamada && !atual.Chamada)
+                : faixa.Incremento > 0 ? pedido > proximo : pedido < proximo;
+            if (!podeBaixar && defeito != Defeito.AjusteBaixaSemPoder && !adiante)
             {
                 return false;
             }
