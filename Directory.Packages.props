@@ -25,7 +25,7 @@
 
   <!-- Dialetos: o driver de cada banco só no projeto do dialeto. -->
   <ItemGroup>
-    <PackageVersion Include="Npgsql" Version="10.0.4" />
+    <PackageVersion Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
 
   <!-- Benchmarks (solução própria em benchmarks/) -->
