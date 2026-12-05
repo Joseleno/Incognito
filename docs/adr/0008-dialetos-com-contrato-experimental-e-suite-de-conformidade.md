@@ -394,3 +394,22 @@ suíte que pulasse o que um banco não tem esconderia justamente o leitor que in
   tocar o destino, os erros do destino na carga (restrição, função que lança, parâmetro trocado no meio do `COPY`) sem
   nenhum valor, e a memória estável com 200 mil linhas largas (`ExecucaoPostgreSqlTestes`,
   `MemoriaDaExecucaoPostgreSqlTestes`).
+- 2026-12-05: a finalização do destino entra no contrato (`FinalizacaoDestino`), com a leitura dos últimos valores
+  das sequences e dos extremos na origem e a existência de estatísticas no destino. A suíte ganha um banco próprio da
+  finalização (montado pelo administrador, num esquema do dono do destino), as operações de fixture que o leem e o
+  provocam (a sequence, os large objects, o conteúdo da view, as estatísticas de tabela, índice e estendida, a definição
+  de uma estendida, o objeto segurado em outra sessão, o bloqueio derrubado) e a declaração dos casos (`UltimosValores`,
+  `Ajustes`, `ObjetosGrandes`, `Visoes`, `Estatisticas`). Os fatos de cada operação provam o efeito pelo estado do banco,
+  com o conteúdo presente antes e um marcador novo depois; os transversais (a concessão viva e a falha sem sentinela)
+  conferem por reflexão que cobrem todos os métodos públicos da `FinalizacaoDestino`. Cada fato é derrubado por um
+  defeito do falso, que ganha o estado da finalização nas duas variantes (a que limpa estatísticas e a que não). O que
+  muda por versão do PostgreSQL fica no dialeto e nos testes próprios dele: a limpeza de estatísticas e o
+  `ANALYZE ONLY` só no 18; a recusa do servidor à tabela estrangeira que uma função lê, do 15.8, do 16.4 e do 17 em diante
+  (nas versões menores anteriores, uma função na view ou num índice ainda alcança uma estrangeira: registrado, sem
+  cobertura); e o `transaction_timeout` do login desligado na conexão de controle, do 17 em diante. As guardas de
+  arquitetura ganham as formas de catálogo da finalização, cada uma só no arquivo e no número de usos esperados; na
+  finalização, só os comandos aprovados são montados com interpolação (outro texto interpolado, verbatim ou cru, que
+  comece como comando, um comando emendado por concatenação ou montado de outro jeito reprova, em qualquer caixa); e
+  `CONCURRENTLY` não aparece no dialeto fora da mensagem do `DETACH`. Verificado por
+  `ConformidadeDialetoTestes.Finalizacao.cs`, `SuiteDeConformidadeTestes`, `FinalizacaoPostgreSqlTestes` e
+  `RegrasDeArquiteturaTestes`.

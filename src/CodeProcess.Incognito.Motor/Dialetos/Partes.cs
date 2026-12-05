@@ -111,6 +111,21 @@ public abstract class LeitorDadosDestino
     /// <param name="cancelamento">Cancela a leitura.</param>
     /// <returns>Se há linha.</returns>
     public abstract Task<bool> TemLinhasAsync(NomeObjeto tabela, CancellationToken cancelamento);
+
+    /// <summary>
+    /// Se o banco guarda estatística do conteúdo de uma tabela ou materialized view: a dela (também a herdada, que fica de
+    /// quando ela teve filhas), a dos índices de expressão dela e a das estatísticas estendidas sobre ela; sem descer às
+    /// partições. Lê na conexão de controle, só pela existência, sem trazer o conteúdo, e não escreve no banco. O que o login
+    /// não enxerga nunca conta como ausente.
+    /// </summary>
+    /// <param name="tabela">A tabela ou a view, como o catálogo a guarda.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>
+    /// Verdadeiro se há alguma com conteúdo (a estatística criada e nunca calculada não conta); falso só se o login enxerga
+    /// todas e não há nenhuma; nulo se ele não enxerga todas (o motor trata como verdadeiro).
+    /// </returns>
+    /// <exception cref="DialetoRecusouException">A tabela não existe, ou não é tabela nem materialized view.</exception>
+    public abstract Task<bool?> TemEstatisticasAsync(NomeObjeto tabela, CancellationToken cancelamento);
 }
 
 /// <summary>

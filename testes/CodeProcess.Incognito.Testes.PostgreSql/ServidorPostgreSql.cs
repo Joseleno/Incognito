@@ -46,6 +46,7 @@ public sealed class ServidorPostgreSql : IAsyncLifetime
     private string? _modeloOrigem;
     private string? _modeloDestino;
     private string? _modeloDiario;
+    private string? _modeloFinalizacao;
 
     /// <summary>A senha do leitor.</summary>
     public string SenhaLeitor { get; } = NovaSenha();
@@ -99,10 +100,15 @@ public sealed class ServidorPostgreSql : IAsyncLifetime
         await ExecutarAsync(Administrador, $"GRANT CONNECT, CREATE ON DATABASE {_modeloDiario} TO {Dono}", cancelamento);
         await ExecutarAsync(_modeloDiario, LerRecurso("diario-de-conformidade.sql"), cancelamento);
 
+        // O banco da finalização: do administrador, com o esquema e as sequences do dono, salvo as que os casos dizem.
+        _modeloFinalizacao = NovoNome("modelo_finalizacao");
+        await ExecutarAsync(Administrador, $"CREATE DATABASE {_modeloFinalizacao}", cancelamento);
+        await ExecutarAsync(_modeloFinalizacao, LerRecurso("finalizacao-de-conformidade.sql"), cancelamento);
+
         // As conexões do administrador não ficam em pool: fechadas aqui, os modelos podem ser clonados.
         await ExecutarAsync(
             Administrador,
-            $"ALTER DATABASE {_modeloOrigem} ALLOW_CONNECTIONS false; ALTER DATABASE {_modeloDestino} ALLOW_CONNECTIONS false; ALTER DATABASE {_modeloDiario} ALLOW_CONNECTIONS false",
+            $"ALTER DATABASE {_modeloOrigem} ALLOW_CONNECTIONS false; ALTER DATABASE {_modeloDestino} ALLOW_CONNECTIONS false; ALTER DATABASE {_modeloDiario} ALLOW_CONNECTIONS false; ALTER DATABASE {_modeloFinalizacao} ALLOW_CONNECTIONS false",
             cancelamento);
     }
 
@@ -138,6 +144,19 @@ public sealed class ServidorPostgreSql : IAsyncLifetime
     {
         var banco = NovoNome(papel);
         await ExecutarAsync(Administrador, $"CREATE DATABASE {banco}{(dono is null ? "" : " OWNER " + dono)}", cancelamento);
+        return banco;
+    }
+
+    /// <summary>
+    /// Clona o banco-modelo da finalização num banco novo do administrador, em que o dono pode conectar (o clone não leva os
+    /// direitos do banco).
+    /// </summary>
+    /// <param name="cancelamento">Cancela a criação.</param>
+    /// <returns>O nome do banco.</returns>
+    public async Task<string> CriarBancoDaFinalizacaoAsync(CancellationToken cancelamento)
+    {
+        var banco = await ClonarAsync("finalizacao", _modeloFinalizacao, "", cancelamento);
+        await ExecutarAsync(Administrador, $"GRANT CONNECT ON DATABASE {banco} TO {Dono}", cancelamento);
         return banco;
     }
 

@@ -151,16 +151,17 @@ public sealed class FinalizacaoNaBaseTestes
     [Fact]
     public void O_lote_apagado_recusa_o_impossivel_e_so_mostra_a_contagem()
     {
-        SemNumero(Assert.Throws<ArgumentOutOfRangeException>(() => new LoteApagado { Apagados = -739051826, Ultimo = null }));
-        SemNumero(Assert.Throws<ArgumentOutOfRangeException>(() => new LoteApagado { Apagados = 1, Ultimo = -739051826473905182 }));
+        SemNumero(Assert.Throws<ArgumentOutOfRangeException>(() => new LoteApagado { Apagados = -739051826, Ultimo = null, EstatisticaLimpa = false }));
+        SemNumero(Assert.Throws<ArgumentOutOfRangeException>(() => new LoteApagado { Apagados = 1, Ultimo = -739051826473905182, EstatisticaLimpa = false }));
 
-        Assert.Null(new LoteApagado { Apagados = 0, Ultimo = null }.Ultimo);
-        Assert.Equal("LoteApagado (3 apagados)", new LoteApagado { Apagados = 3, Ultimo = 48213 }.ToString());
+        Assert.Null(new LoteApagado { Apagados = 0, Ultimo = null, EstatisticaLimpa = true }.Ultimo);
+        Assert.Equal("LoteApagado (3 apagados)", new LoteApagado { Apagados = 3, Ultimo = 48213, EstatisticaLimpa = false }.ToString());
     }
 
     [Theory]
     [InlineData(typeof(LoteApagado), nameof(LoteApagado.Apagados))]
     [InlineData(typeof(LoteApagado), nameof(LoteApagado.Ultimo))]
+    [InlineData(typeof(LoteApagado), nameof(LoteApagado.EstatisticaLimpa))]
     [InlineData(typeof(EstatisticasAtualizadas), nameof(EstatisticasAtualizadas.SemLinhas))]
     [InlineData(typeof(EstatisticasAtualizadas), nameof(EstatisticasAtualizadas.ColunasNaoRefeitas))]
     [InlineData(typeof(EstatisticasAtualizadas), nameof(EstatisticasAtualizadas.ObjetosNaoRefeitos))]
@@ -233,7 +234,7 @@ public sealed class FinalizacaoNaBaseTestes
             Fazer($"AjustarSequence {sequence} {valor} {chamada} {podeBaixar}", true, cancelamento);
 
         protected override Task<LoteApagado> ApagarObjetosGrandesAsyncCore(long? depoisDe, CancellationToken cancelamento) =>
-            Fazer($"ApagarObjetosGrandes {depoisDe}", new LoteApagado { Apagados = 0, Ultimo = null }, cancelamento);
+            Fazer($"ApagarObjetosGrandes {depoisDe}", new LoteApagado { Apagados = 0, Ultimo = null, EstatisticaLimpa = false }, cancelamento);
 
         protected override Task<SituacaoVisao> AtualizarVisaoAsyncCore(NomeObjeto visao, bool comDados, CancellationToken cancelamento) =>
             Fazer($"AtualizarVisao {visao} {comDados}", SituacaoVisao.Atualizada, cancelamento);

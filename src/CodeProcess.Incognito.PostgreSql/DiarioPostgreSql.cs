@@ -1,5 +1,4 @@
 using Npgsql;
-using NpgsqlTypes;
 
 namespace CodeProcess.Incognito.Dialetos.PostgreSql;
 
@@ -134,15 +133,6 @@ internal sealed class DiarioPostgreSql(ConexaoPostgreSql conexao, BloqueioPostgr
                                WHERE d.refclassid = 'pg_catalog.pg_namespace'::pg_catalog.regclass
                                  AND NOT (d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid IN (SELECT t.oid FROM tabelas t)))
                AND NOT EXISTS ({{PapeisQueEscrevem}})
-        """;
-
-    // O lock da sessão do bloqueio desta instância (a forma de dois int4 é a de objsubid = 2).
-    private const string Bloqueio = """
-        SELECT EXISTS (
-            SELECT FROM pg_catalog.pg_locks l
-            WHERE l.locktype = 'advisory' AND l.pid = $1 AND l.granted
-              AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database())
-              AND l.classid = $2::pg_catalog.oid AND l.objid = $3::pg_catalog.oid AND l.objsubid = 2)
         """;
 
     // Uma tabela do usuário pelo nome, comum ou particionada, fora dos esquemas do sistema e do diário: o oid, se é
@@ -684,50 +674,38 @@ internal sealed class DiarioPostgreSql(ConexaoPostgreSql conexao, BloqueioPostgr
     private async Task NaTransacaoAsync(bool exigeDiario, Func<NpgsqlTransaction, Task<bool>> trabalho, CancellationToken cancelamento)
     {
         lancarSeDescartado();
-        var concessao = bloqueio.Viva;
-        if (concessao is null || concessao.Perdida)
+        try
         {
-            throw new InvalidOperationException("O diário só trabalha com a concessão viva do bloqueio desta instância do destino.");
+            await TransacaoNoControle.ExecutarAsync(
+                conexao,
+                bloqueio,
+                "O diário",
+                "O bloqueio de execução do destino se perdeu: o diário não foi tocado.",
+                async transacao =>
+                {
+                    if (exigeDiario)
+                    {
+                        var (temEsquema, presentes, integro) = await IntegridadeAsync(transacao, cancelamento).ConfigureAwait(false);
+                        if (!temEsquema || presentes < 2)
+                        {
+                            throw new DialetoRecusouException(CodigosPostgreSql.SemDiario, "O destino não tem o diário do Incognito: rode o preparar-destino.");
+                        }
+
+                        if (!integro)
+                        {
+                            throw Inesperado();
+                        }
+
+                        await ConferirVersaoAsync(transacao, cancelamento).ConfigureAwait(false);
+                    }
+
+                    return await trabalho(transacao).ConfigureAwait(false);
+                },
+                cancelamento).ConfigureAwait(false);
         }
-
-        var transacao = await conexao.Conexao.BeginTransactionAsync(cancelamento).ConfigureAwait(false);
-        await using (transacao.ConfigureAwait(false))
+        catch (PostgresException erro) when (erro.SqlState == PostgresErrorCodes.LockNotAvailable)
         {
-            try
-            {
-                await ExecutarAsync("SET LOCAL lock_timeout = '5s'", transacao, cancelamento).ConfigureAwait(false);
-                await using (var conferir = Comando(Bloqueio, transacao, concessao.Pid, BloqueioPostgreSql.Classe, BloqueioPostgreSql.Execucao))
-                {
-                    if (await conferir.ExecuteScalarAsync(cancelamento).ConfigureAwait(false) is not true)
-                    {
-                        concessao.MarcarPerda();
-                        throw new IncognitoException(CodigosPostgreSql.BloqueioPerdido, "O bloqueio de execução do destino se perdeu: o diário não foi tocado.");
-                    }
-                }
-
-                if (exigeDiario)
-                {
-                    var (temEsquema, presentes, integro) = await IntegridadeAsync(transacao, cancelamento).ConfigureAwait(false);
-                    if (!temEsquema || presentes < 2)
-                    {
-                        throw new DialetoRecusouException(CodigosPostgreSql.SemDiario, "O destino não tem o diário do Incognito: rode o preparar-destino.");
-                    }
-
-                    if (!integro)
-                    {
-                        throw Inesperado();
-                    }
-
-                    await ConferirVersaoAsync(transacao, cancelamento).ConfigureAwait(false);
-                }
-
-                await trabalho(transacao).ConfigureAwait(false);
-                await transacao.CommitAsync(cancelamento).ConfigureAwait(false);
-            }
-            catch (PostgresException erro) when (erro.SqlState == PostgresErrorCodes.LockNotAvailable)
-            {
-                throw new IncognitoException(CodigosPostgreSql.TempoDeBloqueio, "Outra sessão segurava uma tabela do destino, e o diário não esperou: nada da operação ficou.");
-            }
+            throw new IncognitoException(CodigosPostgreSql.TempoDeBloqueio, "Outra sessão segurava uma tabela do destino, e o diário não esperou: nada da operação ficou.");
         }
     }
 
@@ -1000,21 +978,7 @@ internal sealed class DiarioPostgreSql(ConexaoPostgreSql conexao, BloqueioPostgr
     }
 
     // Um comando com parâmetros posicionais ($1, $2...): o texto nunca é reescrito pelo driver.
-    private NpgsqlCommand Comando(string sql, NpgsqlTransaction transacao, params object[] valores)
-    {
-        var comando = new NpgsqlCommand(sql, conexao.Conexao, transacao);
-        foreach (var valor in valores)
-        {
-            comando.Parameters.Add(valor switch
-            {
-                uint oid => new NpgsqlParameter { Value = oid, NpgsqlDbType = NpgsqlDbType.Oid },
-                uint[] oids => new NpgsqlParameter { Value = oids, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Oid },
-                _ => new NpgsqlParameter { Value = valor },
-            });
-        }
-
-        return comando;
-    }
+    private NpgsqlCommand Comando(string sql, NpgsqlTransaction transacao, params object[] valores) => TransacaoNoControle.Comando(conexao, sql, transacao, valores);
 }
 
 /// <summary>

@@ -222,7 +222,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
         var banco = await servidor.CriarBancoDoDiarioAsync(cancelamento);
         try
         {
-            var destino = await ConectarDoDiarioAsync(banco, cancelamento);
+            var destino = await ConectarComoDonoAsync(banco, cancelamento);
             return new BancoDoDiario(destino, banco, async () => await servidor.ApagarAsync(banco));
         }
         catch
@@ -233,7 +233,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
     }
 
     /// <inheritdoc/>
-    public override Task<DialetoDestino> ConectarOutroAsync(BancoDoDiario banco, CancellationToken cancelamento) => ConectarDoDiarioAsync(banco.Banco, cancelamento);
+    public override Task<DialetoDestino> ConectarOutroAsync(BancoDoDiario banco, CancellationToken cancelamento) => ConectarComoDonoAsync(banco.Banco, cancelamento);
 
     /// <inheritdoc/>
     public override async Task<string?> LerChaveAsync(BancoDoDiario banco, NomeObjeto tabela, string chave, CancellationToken cancelamento)
@@ -273,13 +273,31 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
             cancelamento);
 
     /// <inheritdoc/>
-    public override async Task<IAsyncDisposable> SegurarAsync(BancoDoDiario banco, NomeObjeto tabela, CancellationToken cancelamento)
+    public override Task<IAsyncDisposable> SegurarAsync(BancoDoDiario banco, NomeObjeto tabela, CancellationToken cancelamento) =>
+        SegurarAsync(banco.Banco, tabela, cancelamento);
+
+    /// <inheritdoc/>
+    public override Task<IAsyncDisposable> SegurarAsync(BancoDaFinalizacao banco, NomeObjeto objeto, CancellationToken cancelamento) =>
+        SegurarAsync(banco.Banco, objeto, cancelamento);
+
+    /// <inheritdoc/>
+    public override Task DerrubarBloqueioAsync(BancoDaFinalizacao banco, CancellationToken cancelamento) => DerrubarAsync(banco.Banco, cancelamento);
+
+    // A tabela, com a trava mais forte; a materialized view, que o LOCK não aceita, lida na transação aberta (o REFRESH
+    // espera a leitura acabar).
+    private async Task<IAsyncDisposable> SegurarAsync(string banco, NomeObjeto tabela, CancellationToken cancelamento)
     {
-        var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        var conexao = await servidor.AbrirComoAdministradorAsync(banco, cancelamento);
         try
         {
             var transacao = await conexao.BeginTransactionAsync(cancelamento);
-            await using (var travar = new NpgsqlCommand($"LOCK TABLE {Citado(tabela)} IN ACCESS EXCLUSIVE MODE", conexao, transacao))
+            bool visao;
+            await using (var tipo = new NpgsqlCommand($"SELECT c.relkind = 'm' FROM pg_catalog.pg_class c WHERE c.oid = '{Citado(tabela)}'::pg_catalog.regclass", conexao, transacao))
+            {
+                visao = (bool)(await tipo.ExecuteScalarAsync(cancelamento))!;
+            }
+
+            await using (var travar = new NpgsqlCommand(visao ? $"SELECT FROM {Citado(tabela)} LIMIT 0" : $"LOCK TABLE {Citado(tabela)} IN ACCESS EXCLUSIVE MODE", conexao, transacao))
             {
                 await travar.ExecuteNonQueryAsync(cancelamento);
             }
@@ -329,7 +347,130 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
     /// <inheritdoc/>
     public override Task DerrubarBloqueioAsync(BancoDoDiario banco, CancellationToken cancelamento) => DerrubarAsync(banco.Banco, cancelamento);
 
-    private Task<DialetoDestino> ConectarDoDiarioAsync(string banco, CancellationToken cancelamento) =>
+    /// <inheritdoc/>
+    public override async ValueTask<BancoDaFinalizacao> CriarBancoDaFinalizacaoAsync(CancellationToken cancelamento)
+    {
+        var banco = await servidor.CriarBancoDaFinalizacaoAsync(cancelamento);
+        try
+        {
+            var destino = await ConectarComoDonoAsync(banco, cancelamento);
+            return new BancoDaFinalizacao(destino, banco, async () => await servidor.ApagarAsync(banco));
+        }
+        catch
+        {
+            await servidor.ApagarAsync(banco);
+            throw;
+        }
+    }
+
+    /// <inheritdoc/>
+    public override async Task<IReadOnlyList<long>> CriarObjetosGrandesAsync(BancoDaFinalizacao banco, int quantos, bool alheios, CancellationToken cancelamento)
+    {
+        var papel = alheios ? ServidorPostgreSql.Outro : ServidorPostgreSql.Dono;
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using (var trocar = new NpgsqlCommand($"SET ROLE {papel}", conexao))
+        {
+            await trocar.ExecuteNonQueryAsync(cancelamento);
+        }
+
+        var criados = new List<long>();
+        await using var criar = new NpgsqlCommand($"SELECT pg_catalog.lo_create(0)::pg_catalog.int8 FROM pg_catalog.generate_series(1, {quantos})", conexao);
+        await using var leitor = await criar.ExecuteReaderAsync(cancelamento);
+        while (await leitor.ReadAsync(cancelamento))
+        {
+            criados.Add(leitor.GetInt64(0));
+        }
+
+        return criados;
+    }
+
+    /// <inheritdoc/>
+    public override async Task<int> ContarObjetosGrandesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using var comando = new NpgsqlCommand("SELECT pg_catalog.count(*)::integer FROM pg_catalog.pg_largeobject_metadata", conexao);
+        return (int)(await comando.ExecuteScalarAsync(cancelamento))!;
+    }
+
+    /// <inheritdoc/>
+    public override async Task<IReadOnlyList<string>?> LerVisaoAsync(BancoDaFinalizacao banco, NomeObjeto visao, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using (var populada = new NpgsqlCommand("SELECT c.relispopulated FROM pg_catalog.pg_class c WHERE c.oid = $1::pg_catalog.regclass", conexao))
+        {
+            populada.Parameters.Add(new NpgsqlParameter { Value = Citado(visao) });
+            if (await populada.ExecuteScalarAsync(cancelamento) is not true)
+            {
+                return null;
+            }
+        }
+
+        await using var ler = new NpgsqlCommand($"SELECT v::text FROM {Citado(visao)} v ORDER BY 1", conexao);
+        await using var leitor = await ler.ExecuteReaderAsync(cancelamento);
+        var linhas = new List<string>();
+        while (await leitor.ReadAsync(cancelamento))
+        {
+            linhas.Add(leitor.GetString(0));
+        }
+
+        return linhas;
+    }
+
+    /// <inheritdoc/>
+    public override async Task<string> LerEstatisticasAsync(BancoDaFinalizacao banco, NomeObjeto tabela, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using var comando = new NpgsqlCommand(
+            """
+            SELECT coalesce(pg_catalog.string_agg(t.texto, ' | '), '')
+            FROM (SELECT coalesce(s.most_common_vals::text, '') || ' ' || coalesce(s.histogram_bounds::text, '') AS texto
+                  FROM pg_catalog.pg_stats s WHERE s.schemaname = $1 AND s.tablename = $2
+                  UNION ALL
+                  SELECT coalesce(e.most_common_vals::text, '') FROM pg_catalog.pg_stats_ext e WHERE e.statistics_schemaname = $1 AND e.statistics_name = $2
+                  UNION ALL
+                  SELECT coalesce(x.most_common_vals::text, '') FROM pg_catalog.pg_stats_ext_exprs x WHERE x.statistics_schemaname = $1 AND x.statistics_name = $2) t
+            """,
+            conexao);
+        comando.Parameters.Add(new NpgsqlParameter { Value = tabela.Esquema });
+        comando.Parameters.Add(new NpgsqlParameter { Value = tabela.Nome });
+        return (string)(await comando.ExecuteScalarAsync(cancelamento))!;
+    }
+
+    /// <inheritdoc/>
+    public override async Task<string?> LerDefinicaoDaEstendidaAsync(BancoDaFinalizacao banco, NomeObjeto estatistica, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using var comando = new NpgsqlCommand(
+            """
+            SELECT pg_catalog.pg_get_statisticsobjdef(s.oid) || ' alvo ' || coalesce(s.stxstattarget, -1) || ' dono ' || s.stxowner::pg_catalog.regrole
+            FROM pg_catalog.pg_statistic_ext s JOIN pg_catalog.pg_namespace n ON n.oid = s.stxnamespace
+            WHERE n.nspname = $1 AND s.stxname = $2
+            """,
+            conexao);
+        comando.Parameters.Add(new NpgsqlParameter { Value = estatistica.Esquema });
+        comando.Parameters.Add(new NpgsqlParameter { Value = estatistica.Nome });
+        return (string?)await comando.ExecuteScalarAsync(cancelamento);
+    }
+
+    /// <inheritdoc/>
+    public override Task TrocarLinhasDasEstatisticasAsync(BancoDaFinalizacao banco, CancellationToken cancelamento) =>
+        servidor.ExecutarAsync(banco.Banco, "UPDATE fin.est_comum SET nome = 'MarcadorEstat'", cancelamento);
+
+    /// <inheritdoc/>
+    public override Task TrocarFonteDasVisoesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento) =>
+        servidor.ExecutarAsync(banco.Banco, "UPDATE fin.fonte SET nome = 'MarcadorNovo' || id", cancelamento);
+
+    /// <inheritdoc/>
+    public override async Task<(long Valor, bool Chamada)> LerSequenceAsync(BancoDaFinalizacao banco, NomeObjeto sequence, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using var comando = new NpgsqlCommand($"SELECT s.last_value, s.is_called FROM {Citado(sequence)} s", conexao);
+        await using var leitor = await comando.ExecuteReaderAsync(cancelamento);
+        Assert.True(await leitor.ReadAsync(cancelamento), $"Ajuste: {sequence} sem linha.");
+        return (leitor.GetInt64(0), leitor.GetBoolean(1));
+    }
+
+    private Task<DialetoDestino> ConectarComoDonoAsync(string banco, CancellationToken cancelamento) =>
         _provedor.ConectarDestinoAsync(new SegredoConexao(servidor.StringDeConexao(banco, ServidorPostgreSql.Dono, servidor.SenhaDono)), cancelamento);
 
     private static string Citado(NomeObjeto nome) => CitacaoPostgreSql.Citar(nome);
@@ -458,6 +599,51 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
                 Recomecada = new(Nome("seq_avulsa"), 40),
                 SemPermissao = Nome("seq_protocolo"),
                 Tabela = Nome("lojas"),
+            }),
+
+            // As sequences do banco da finalização (finalizacao-de-conformidade.sql).
+            Ajustes = Caso.Presente(new AjustesEsperados
+            {
+                Ascendente = new(new NomeObjeto("fin", "seq_sobe"), 500, true, 1, 1, 100_000),
+                Descendente = new(new NomeObjeto("fin", "seq_desce"), -500, true, -5, -100_000, -1),
+                Recomecada = new(new NomeObjeto("fin", "seq_recomecada"), 700, false, 1, 1, 100_000),
+                SemPermissao = new NomeObjeto("fin", "seq_alheia"),
+                SoAtualiza = new NomeObjeto("fin", "seq_so_atualiza"),
+            }),
+
+            // A cota do dialeto com o max_locks_per_transaction padrão do contêiner (64): 64 - 16.
+            // O login não é dono do banco da finalização: a estatística dos large objects fica.
+            ObjetosGrandes = Caso.Presente(new ObjetosGrandesEsperados { Quantos = 120, MaximoPorLote = 48, LimpaEstatistica = false }),
+            Visoes = Caso.Presente(new VisoesEsperadas
+            {
+                Base = new NomeObjeto("fin", "v_base"),
+                Topo = new NomeObjeto("fin", "v_topo"),
+                ComFalha = new NomeObjeto("fin", "v_unica"),
+                Alheia = new NomeObjeto("fin", "v_alheia"),
+                Remota = new NomeObjeto("fin", "v_remota"),
+                Sentinela = "SentinelaVisao7f3a",
+                Marcador = "MarcadorNovo",
+            }),
+            Estatisticas = Caso.Presente(new EstatisticasEsperadas
+            {
+                Comum = new NomeObjeto("fin", "est_comum"),
+                ColunaDesligada = new ReferenciaColuna(new NomeObjeto("fin", "est_comum"), "desligada"),
+                EstendidaDesligada = new NomeObjeto("fin", "est_desligada"),
+                IndiceDesligado = new NomeObjeto("fin", "est_expressao"),
+                Vazia = new NomeObjeto("fin", "est_vazia"),
+                EstendidaDaVazia = new NomeObjeto("fin", "est_vazia_colunas"),
+                EstendidaComExpressao = new NomeObjeto("fin", "est_vazia_expressao"),
+                Particionada = new NomeObjeto("fin", "est_particionada"),
+                ParticaoVazia = new NomeObjeto("fin", "est_parte_vazia"),
+                ExMae = new NomeObjeto("fin", "est_ex_mae"),
+                SoHerdada = new NomeObjeto("fin", "est_so_herdada"),
+                SemEstatistica = new NomeObjeto("fin", "est_nunca"),
+                Visao = new NomeObjeto("fin", "v_base"),
+                Alheia = new NomeObjeto("fin", "est_alheia"),
+                Remota = new NomeObjeto("fin", "est_mae"),
+                Sentinela = "SentinelaEstat5b1e",
+                Marcador = "MarcadorEstat",
+                Residual = "residual7c2d9e",
             }),
 
             // As linhas do fim do script, lidas pelo dono no destino: a mãe de herança múltipla só tem a linha da herdeira

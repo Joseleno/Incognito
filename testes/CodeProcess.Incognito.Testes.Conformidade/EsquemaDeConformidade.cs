@@ -106,6 +106,27 @@ public sealed class EsquemaDeConformidade
     public required Caso<UltimosValoresEsperados> UltimosValores { get; init; }
 
     /// <summary>
+    /// As sequences do banco da finalização que o destino ajusta: uma ascendente e uma descendente já chamadas, uma que
+    /// recomeçou, e as que o ajuste recusa.
+    /// </summary>
+    public required Caso<AjustesEsperados> Ajustes { get; init; }
+
+    /// <summary>Os large objects do banco da finalização: quantos a fixture cria e o máximo que um lote apaga.</summary>
+    public required Caso<ObjetosGrandesEsperados> ObjetosGrandes { get; init; }
+
+    /// <summary>
+    /// As materialized views do banco da finalização: uma sobre a tabela, outra que lê a primeira, e as que a atualização
+    /// recusa.
+    /// </summary>
+    public required Caso<VisoesEsperadas> Visoes { get; init; }
+
+    /// <summary>
+    /// As tabelas do banco da finalização cujas estatísticas o destino refaz: uma com o sentinela e o que o banco não refaz,
+    /// uma vazia, uma particionada com uma partição vazia, e as que a atualização recusa.
+    /// </summary>
+    public required Caso<EstatisticasEsperadas> Estatisticas { get; init; }
+
+    /// <summary>
     /// As tabelas do destino para a existência de linhas, como a cópia lê: uma com linha, uma vazia, a raiz de uma
     /// particionada com linhas só nas partições (tem), a mãe de herança clássica com linha só na herdeira (não tem) e uma
     /// tabela com a segurança por linha forçada para o dono (a leitura falha, nunca esconde linhas).
@@ -917,6 +938,138 @@ public sealed class UltimosValoresEsperados
 /// <param name="Sequence">A sequence.</param>
 /// <param name="Valor">O valor.</param>
 public sealed record UltimoValorEsperado(NomeObjeto Sequence, long Valor);
+
+/// <summary>Os casos do ajuste das sequences, no banco da finalização (<see cref="EsquemaDeConformidade.Ajustes"/>).</summary>
+public sealed class AjustesEsperados
+{
+    /// <summary>Uma sequence ascendente, já chamada, com a faixa longe do valor nos dois lados.</summary>
+    public required SequenceDoAjuste Ascendente { get; init; }
+
+    /// <summary>Uma sequence descendente, já chamada, com incremento diferente de -1 e a faixa longe do valor nos dois lados.</summary>
+    public required SequenceDoAjuste Descendente { get; init; }
+
+    /// <summary>Uma sequence ascendente que recomeçou: o próximo valor é o próprio valor.</summary>
+    public required SequenceDoAjuste Recomecada { get; init; }
+
+    /// <summary>Uma sequence que o login nem lê nem ajusta.</summary>
+    public required NomeObjeto SemPermissao { get; init; }
+
+    /// <summary>Uma sequence que o login ajusta e não lê: o ajuste exige os dois, porque compara com o valor atual.</summary>
+    public required NomeObjeto SoAtualiza { get; init; }
+}
+
+/// <summary>Os casos dos large objects, no banco da finalização (<see cref="EsquemaDeConformidade.ObjetosGrandes"/>).</summary>
+public sealed class ObjetosGrandesEsperados
+{
+    /// <summary>Quantos do login a fixture cria: mais que um lote.</summary>
+    public required int Quantos { get; init; }
+
+    /// <summary>O máximo que um lote apaga neste banco (a cota do dialeto).</summary>
+    public required int MaximoPorLote { get; init; }
+
+    /// <summary>
+    /// Se o fim da varredura limpa, neste banco e com este login, a estatística que o banco guarda do conteúdo deles (e diz
+    /// isso no lote).
+    /// </summary>
+    public required bool LimpaEstatistica { get; init; }
+}
+
+/// <summary>Os casos das materialized views, no banco da finalização (<see cref="EsquemaDeConformidade.Visoes"/>).</summary>
+public sealed class VisoesEsperadas
+{
+    /// <summary>A view sobre a tabela, populada com o sentinela.</summary>
+    public required NomeObjeto Base { get; init; }
+
+    /// <summary>A view que lê a <see cref="Base"/>, populada.</summary>
+    public required NomeObjeto Topo { get; init; }
+
+    /// <summary>Uma view sem dados cuja atualização falha com o sentinela no texto do banco (um índice único repetido).</summary>
+    public required NomeObjeto ComFalha { get; init; }
+
+    /// <summary>Uma view que o login não atualiza.</summary>
+    public required NomeObjeto Alheia { get; init; }
+
+    /// <summary>Uma view, sem dados, que lê uma tabela de outro servidor.</summary>
+    public required NomeObjeto Remota { get; init; }
+
+    /// <summary>O texto que a tabela da <see cref="Base"/> guarda antes da troca.</summary>
+    public required string Sentinela { get; init; }
+
+    /// <summary>O começo do texto que a tabela guarda depois da troca.</summary>
+    public required string Marcador { get; init; }
+}
+
+/// <summary>Os casos da atualização das estatísticas, no banco da finalização (<see cref="EsquemaDeConformidade.Estatisticas"/>).</summary>
+public sealed class EstatisticasEsperadas
+{
+    /// <summary>Uma tabela com linhas e com o sentinela nas estatísticas.</summary>
+    public required NomeObjeto Comum { get; init; }
+
+    /// <summary>A coluna da <see cref="Comum"/> que o banco não refaz (alvo zero), com o <see cref="Residual"/>.</summary>
+    public required ReferenciaColuna ColunaDesligada { get; init; }
+
+    /// <summary>
+    /// A estatística estendida da <see cref="Comum"/> que o banco não refaz (sobre a <see cref="ColunaDesligada"/>), com um alvo
+    /// próprio e o <see cref="Residual"/>.
+    /// </summary>
+    public required NomeObjeto EstendidaDesligada { get; init; }
+
+    /// <summary>O índice de expressão da <see cref="Comum"/> que o banco não refaz (alvo zero), com o <see cref="Residual"/>.</summary>
+    public required NomeObjeto IndiceDesligado { get; init; }
+
+    /// <summary>
+    /// Uma tabela esvaziada depois de analisada, com o <see cref="Residual"/> nas colunas e na <see cref="EstendidaDaVazia"/>.
+    /// </summary>
+    public required NomeObjeto Vazia { get; init; }
+
+    /// <summary>Uma estatística estendida de colunas da <see cref="Vazia"/>, com o <see cref="Residual"/> e o alvo zero.</summary>
+    public required NomeObjeto EstendidaDaVazia { get; init; }
+
+    /// <summary>Uma estatística estendida com expressão da <see cref="Vazia"/>: o dialeto não a recria.</summary>
+    public required NomeObjeto EstendidaComExpressao { get; init; }
+
+    /// <summary>Uma particionada com uma partição com linhas e a <see cref="ParticaoVazia"/>.</summary>
+    public required NomeObjeto Particionada { get; init; }
+
+    /// <summary>A partição da <see cref="Particionada"/> esvaziada depois de analisada, com o <see cref="Residual"/>.</summary>
+    public required NomeObjeto ParticaoVazia { get; init; }
+
+    /// <summary>Uma tabela com linhas que já foi mãe de herança: a estatística herdada dela guarda o <see cref="Residual"/>.</summary>
+    public required NomeObjeto ExMae { get; init; }
+
+    /// <summary>Uma tabela sem linha que só guarda a estatística herdada de quando teve filha.</summary>
+    public required NomeObjeto SoHerdada { get; init; }
+
+    /// <summary>Uma tabela do login, com linha, nunca analisada e sem índice de expressão nem estendida.</summary>
+    public required NomeObjeto SemEstatistica { get; init; }
+
+    /// <summary>Uma materialized view populada.</summary>
+    public required NomeObjeto Visao { get; init; }
+
+    /// <summary>Uma tabela de outro papel, já analisada, que o login não analisa.</summary>
+    public required NomeObjeto Alheia { get; init; }
+
+    /// <summary>Uma mãe de herança com uma filha estrangeira: a análise traria dado de outro servidor.</summary>
+    public required NomeObjeto Remota { get; init; }
+
+    /// <summary>O texto que as estatísticas da <see cref="Comum"/> guardam antes da troca.</summary>
+    public required string Sentinela { get; init; }
+
+    /// <summary>O texto que a <see cref="Comum"/> guarda depois da troca.</summary>
+    public required string Marcador { get; init; }
+
+    /// <summary>O texto que as estatísticas guardam onde a atualização não as refaz: só some onde o banco limpa.</summary>
+    public required string Residual { get; init; }
+}
+
+/// <summary>Uma sequence do banco da finalização, como o script a deixa.</summary>
+/// <param name="Sequence">A sequence.</param>
+/// <param name="Valor">O valor atual.</param>
+/// <param name="Chamada">Se o valor já saiu dela.</param>
+/// <param name="Incremento">O incremento.</param>
+/// <param name="Minimo">O mínimo.</param>
+/// <param name="Maximo">O máximo.</param>
+public sealed record SequenceDoAjuste(NomeObjeto Sequence, long Valor, bool Chamada, long Incremento, long Minimo, long Maximo);
 
 /// <summary>Os casos do maior valor (<see cref="EsquemaDeConformidade.MaioresValores"/>).</summary>
 public sealed class MaioresValoresEsperados

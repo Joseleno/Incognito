@@ -89,16 +89,39 @@ public sealed class DestinoNoEnvoltorioTestes
     }
 
     [Fact]
+    public async Task O_token_do_chamador_chega_a_leitura_de_linhas_e_de_estatisticas()
+    {
+        using var fonte = new CancellationTokenSource();
+        var provedor = new ProvedorDoPlanejar();
+        await using var destino = await Conectar(provedor, destino: true);
+        var antes = provedor.Tokens.Count;
+
+        await destino.TemLinhasAsync(_clientes, fonte.Token);
+        await destino.TemEstatisticasAsync(_clientes, fonte.Token);
+
+        Assert.Equal([fonte.Token, fonte.Token], provedor.Tokens.Skip(antes));
+    }
+
+    [Fact]
     public async Task A_gravacao_do_marcador_e_a_leitura_de_linhas_sao_so_do_destino_e_sem_a_mensagem()
     {
         var cancelamento = TestContext.Current.CancellationToken;
         var quando = new DateTimeOffset(2026, 10, 24, 12, 0, 0, TimeSpan.Zero);
-        var provedor = new ProvedorDoPlanejar { Linhas = tabela => tabela.Equals(_clientes) };
+        var provedor = new ProvedorDoPlanejar
+        {
+            Linhas = tabela => tabela.Equals(_clientes),
+            ComEstatisticas = tabela => tabela.Equals(_clientes) ? true : tabela.Nome == "pedidos" ? false : null,
+        };
         await using (var destino = await Conectar(provedor, destino: true))
         {
             await destino.GravarMarcadorAsync(Guid.NewGuid(), quando, cancelamento);
             Assert.True(await destino.TemLinhasAsync(_clientes, cancelamento));
             Assert.False(await destino.TemLinhasAsync(new NomeObjeto("loja", "pedidos"), cancelamento));
+            Assert.Equal([true, false, null], [
+                await destino.TemEstatisticasAsync(_clientes, cancelamento),
+                await destino.TemEstatisticasAsync(new NomeObjeto("loja", "pedidos"), cancelamento),
+                await destino.TemEstatisticasAsync(new NomeObjeto("loja", "itens"), cancelamento),
+            ]);
         }
 
         // Na origem é defeito do motor: o dialeto nem é chamado.
@@ -106,10 +129,11 @@ public sealed class DestinoNoEnvoltorioTestes
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => origem.GravarMarcadorAsync(Guid.NewGuid(), quando, cancelamento));
             await Assert.ThrowsAsync<InvalidOperationException>(() => origem.TemLinhasAsync(_clientes, cancelamento));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => origem.TemEstatisticasAsync(_clientes, cancelamento));
             await Assert.ThrowsAsync<InvalidOperationException>(() => origem.TentarAdquirirBloqueioAsync(cancelamento));
         }
 
-        Assert.DoesNotContain(provedor.Chamadas, chamada => chamada is "GravarMarcador:origem" or "TemLinhas:origem" or "AdquirirBloqueio:origem");
+        Assert.DoesNotContain(provedor.Chamadas, chamada => chamada is "GravarMarcador:origem" or "TemLinhas:origem" or "TemEstatisticas:origem" or "AdquirirBloqueio:origem");
         var casos = new (Func<Exception> Criar, bool Recusa, string Codigo)[]
         {
             (() => new DialetoRecusouException("INC3150", "o banco já tem " + Sentinela), true, "INC3150"),
@@ -123,6 +147,8 @@ public sealed class DestinoNoEnvoltorioTestes
             (Operacao.ObterMarcador, banco => banco.GravarMarcadorAsync(Guid.NewGuid(), quando, cancelamento), "gravar o marcador no destino"),
             (Operacao.TemLinhas, banco => banco.TemLinhasAsync(_clientes, cancelamento), "ler se uma tabela tem linhas no destino"),
             (Operacao.ObterDados, banco => banco.TemLinhasAsync(_clientes, cancelamento), "ler se uma tabela tem linhas no destino"),
+            (Operacao.TemEstatisticas, banco => banco.TemEstatisticasAsync(_clientes, cancelamento), "ler se uma tabela tem estatísticas no destino"),
+            (Operacao.ObterDados, banco => banco.TemEstatisticasAsync(_clientes, cancelamento), "ler se uma tabela tem estatísticas no destino"),
         })
         {
             foreach (var (criar, recusa, codigo) in casos)

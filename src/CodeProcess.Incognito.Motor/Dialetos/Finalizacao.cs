@@ -56,6 +56,13 @@ public sealed class LoteApagado
         init => _ultimo = value is not < 0 ? value : throw new ArgumentOutOfRangeException(nameof(Ultimo), "O identificador não pode ser negativo.");
     }
 
+    /// <summary>
+    /// Se o dialeto limpou a estatística que o banco guarda do conteúdo dos large objects. Só no fim da varredura (<see cref="Ultimo"/>
+    /// nulo) pode ser verdadeiro; falso quando ela pode ter ficado (o banco não limpa, ou o login não pode), e o motor avisa.
+    /// Obrigatório: a limpeza é dita pelo dialeto, nunca herdada do padrão.
+    /// </summary>
+    public required bool EstatisticaLimpa { get; init; }
+
     /// <summary>A contagem, sem o identificador.</summary>
     /// <returns>O texto.</returns>
     public override string ToString() => $"{nameof(LoteApagado)} ({Apagados} apagados)";
@@ -63,7 +70,9 @@ public sealed class LoteApagado
 
 /// <summary>
 /// O que a atualização das estatísticas deixou por refazer: só nomes, nunca o conteúdo. As três listas são obrigatórias: a vazia
-/// é dita pelo dialeto, nunca herdada do padrão.
+/// é dita pelo dialeto, nunca herdada do padrão. Onde o banco limpa (<see cref="FinalizacaoDestino.LimpaEstatisticas"/>), o
+/// que a atualização limpou antes e não refez fica sem estatística e não entra nas listas de não refeitos: só entra o que ainda
+/// guarda o conteúdo anterior (no PostgreSQL 18, as estendidas, que a limpeza das colunas não alcança).
 /// </summary>
 [Experimental(ContratoExperimental.Diagnostico)]
 public sealed class EstatisticasAtualizadas
@@ -72,7 +81,10 @@ public sealed class EstatisticasAtualizadas
     private readonly IReadOnlyList<ReferenciaColuna> _colunasNaoRefeitas = [];
     private readonly IReadOnlyList<NomeObjeto> _objetosNaoRefeitos = [];
 
-    /// <summary>O alvo, as partições e as filhas dele que terminaram sem linha, cada um uma vez.</summary>
+    /// <summary>
+    /// O alvo, as partições (também as particionadas do meio da árvore) e as filhas dele que terminaram sem linha, cada um uma
+    /// vez: a análise não grava nada neles, e eles ficam com o que tinham.
+    /// </summary>
     public required IReadOnlyList<NomeObjeto> SemLinhas { get => _semLinhas; init => _semLinhas = Lista.Copiar(value, nameof(SemLinhas)); }
 
     /// <summary>As colunas cuja estatística a atualização não refez, cada uma uma vez.</summary>
@@ -82,7 +94,10 @@ public sealed class EstatisticasAtualizadas
         init => _colunasNaoRefeitas = Lista.Copiar(value, nameof(ColunasNaoRefeitas));
     }
 
-    /// <summary>As estatísticas estendidas e os índices de expressão que a atualização não refez, cada um uma vez.</summary>
+    /// <summary>
+    /// As estatísticas estendidas e os índices de expressão que a atualização não refez (também o parcial sem nenhuma linha da
+    /// amostra no predicado), cada um uma vez.
+    /// </summary>
     public required IReadOnlyList<NomeObjeto> ObjetosNaoRefeitos
     {
         get => _objetosNaoRefeitos;
@@ -137,7 +152,8 @@ public abstract class FinalizacaoDestino
     /// <param name="chamada">Se o valor já saiu da sequence: o próximo é o seguinte; senão, o próprio valor.</param>
     /// <param name="podeBaixar">
     /// Se o valor pode ficar atrás do atual, no sentido do incremento. Sem isso, o dialeto compara com o atual (o que exige lê-lo)
-    /// e não muda a sequence que já está no mesmo ponto ou adiante.
+    /// e não muda a sequence que já está no mesmo ponto ou adiante. A ordem é a do próximo valor que sairia: o mesmo valor
+    /// ainda não chamado fica atrás do mesmo valor já chamado, e o ajuste que só o marca como chamado anda para a frente.
     /// </param>
     /// <param name="cancelamento">Cancela o ajuste.</param>
     /// <returns>Se a sequence foi ajustada; falso só quando <paramref name="podeBaixar"/> é falso e ela já estava adiante.</returns>
@@ -152,7 +168,9 @@ public abstract class FinalizacaoDestino
 
     /// <summary>
     /// Apaga um lote dos large objects do banco e confirma. O tamanho do lote é do dialeto. No fim da varredura o dialeto confere
-    /// que não sobrou nenhum, nem de outro dono: se sobrou, é falha.
+    /// que não sobrou nenhum, nem de outro dono: se sobrou, é falha. Onde o banco limpa (<see cref="LimpaEstatisticas"/>) e o
+    /// login pode, o fim da varredura também limpa a estatística que o banco guarda do conteúdo deles; senão, ela fica. O lote do
+    /// fim diz qual dos dois (<see cref="LoteApagado.EstatisticaLimpa"/>).
     /// </summary>
     /// <param name="depoisDe">Até onde o lote anterior foi; nulo no primeiro.</param>
     /// <param name="cancelamento">Cancela o lote.</param>
@@ -210,7 +228,10 @@ public abstract class FinalizacaoDestino
     /// <param name="alvo">A tabela ou a view, como o catálogo a guarda.</param>
     /// <param name="alcance">Quais estatísticas.</param>
     /// <param name="cancelamento">Cancela a limpeza.</param>
-    /// <returns>As estendidas e os índices de expressão que não puderam ser limpos, cada um uma vez; vazia se nenhum.</returns>
+    /// <returns>
+    /// O que o dialeto não pôde limpar e ainda guarda o conteúdo anterior (no PostgreSQL, só estendidas: o resto é limpo ou a
+    /// operação falha), cada um uma vez; vazia se nenhum.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Alvo nulo.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Alcance desconhecido.</exception>
     /// <exception cref="InvalidOperationException">

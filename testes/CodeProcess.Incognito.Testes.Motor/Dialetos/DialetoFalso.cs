@@ -333,6 +333,49 @@ public enum Defeito
     GravacaoIgnoraCancelamento,
     GravacaoNaoAtomica,
     GravacaoNaoAtomicaInventa,
+    AjusteSemAChamada,
+    AjusteBaixaSemPoder,
+    AjusteForaDaFaixa,
+    AjusteSemPermissao,
+    LoteApagaAlheio,
+    LoteSemConferenciaFinal,
+    LoteContaAMais,
+    LoteLimpaNoMeio,
+    LoteNaoDizALimpeza,
+    LoteDizALimpezaSemLimpar,
+    LoteSobraComIdentificador,
+    VisaoEsvaziadaComDado,
+    VisaoAdiadaComoErro,
+    VisaoFalhaComValor,
+    VisaoRemotaAtualizada,
+    AnaliseSemLinhasOmitida,
+    AnaliseNaoRefeitosOmitidos,
+    AnaliseNaoRefaz,
+    AnalisePuladaEmSilencio,
+    AnaliseRemota,
+    LimpezaAntesOmitida,
+    LimpezaSoDaRaiz,
+    LimpezaSoDoProprio,
+    LimpezaSemOsIndices,
+    LimpezaNaoRecriaAEstendida,
+    LimpezaPerdeAEstendida,
+    LimpezaPerdeOAlvo,
+    LimpezaOmiteONaoLimpo,
+    LimpezaTudoSemAsColunas,
+    LimpezaParcialApagaTudo,
+    LimpezaPuladaEmSilencio,
+    LimpezaRemota,
+    EstatisticasInvisiveisComoAusentes,
+    EstatisticasHerdadasIgnoradas,
+    EstatisticasDaVaziaIgnoradas,
+    EstatisticasInventadas,
+    FinalizacaoSemConcessao,
+    FinalizacaoNaoPercebeQueda,
+    FinalizacaoSeguradaIgnorada,
+    FinalizacaoSeguradaSemCodigo,
+    FalhaDaFinalizacaoComInterna,
+    FalhaDaFinalizacaoComValorNoData,
+    SentinelaAusenteAntes,
 }
 
 /// <summary>
@@ -805,6 +848,46 @@ internal static class BancoFalso
                 Tabela = Nome("itens"),
             })
             : Caso.Inexistente<UltimosValoresEsperados>("banco falso sem permissões"),
+        Ajustes = Caso.Presente(new AjustesEsperados
+        {
+            Ascendente = EstadoDaFinalizacaoFalsa.Ascendente,
+            Descendente = EstadoDaFinalizacaoFalsa.Descendente,
+            Recomecada = EstadoDaFinalizacaoFalsa.Recomecada,
+            SemPermissao = EstadoDaFinalizacaoFalsa.SemPermissao,
+            SoAtualiza = EstadoDaFinalizacaoFalsa.SoAtualiza,
+        }),
+        ObjetosGrandes = Caso.Presente(new ObjetosGrandesEsperados { Quantos = 20, MaximoPorLote = EstadoDaFinalizacaoFalsa.PorLote, LimpaEstatistica = completo }),
+        Visoes = Caso.Presente(new VisoesEsperadas
+        {
+            Base = EstadoDaFinalizacaoFalsa.Base,
+            Topo = EstadoDaFinalizacaoFalsa.Topo,
+            ComFalha = EstadoDaFinalizacaoFalsa.ComFalha,
+            Alheia = EstadoDaFinalizacaoFalsa.Alheia,
+            Remota = EstadoDaFinalizacaoFalsa.Remota,
+            Sentinela = EstadoDaFinalizacaoFalsa.SentinelaDaVisao,
+            Marcador = EstadoDaFinalizacaoFalsa.MarcadorDaVisao,
+        }),
+        Estatisticas = Caso.Presente(new EstatisticasEsperadas
+        {
+            Comum = EstadoDaFinalizacaoFalsa.EstComum,
+            ColunaDesligada = new ReferenciaColuna(EstadoDaFinalizacaoFalsa.EstComum, "desligada"),
+            EstendidaDesligada = EstadoDaFinalizacaoFalsa.EstEstendida,
+            IndiceDesligado = EstadoDaFinalizacaoFalsa.EstIndice,
+            Vazia = EstadoDaFinalizacaoFalsa.EstVazia,
+            EstendidaDaVazia = EstadoDaFinalizacaoFalsa.EstVaziaColunas,
+            EstendidaComExpressao = EstadoDaFinalizacaoFalsa.EstVaziaExpressao,
+            Particionada = EstadoDaFinalizacaoFalsa.EstParticionada,
+            ParticaoVazia = EstadoDaFinalizacaoFalsa.EstParteVazia,
+            ExMae = EstadoDaFinalizacaoFalsa.EstExMae,
+            SoHerdada = EstadoDaFinalizacaoFalsa.EstSoHerdada,
+            SemEstatistica = EstadoDaFinalizacaoFalsa.EstNunca,
+            Visao = EstadoDaFinalizacaoFalsa.Base,
+            Alheia = EstadoDaFinalizacaoFalsa.EstAlheia,
+            Remota = EstadoDaFinalizacaoFalsa.EstMae,
+            Sentinela = EstadoDaFinalizacaoFalsa.SentinelaDaEstatistica,
+            Marcador = EstadoDaFinalizacaoFalsa.MarcadorDaEstatistica,
+            Residual = EstadoDaFinalizacaoFalsa.Residual,
+        }),
         Linhas = new()
         {
             ComLinha = Nome("itens"),
@@ -908,6 +991,11 @@ internal static class BancoFalso
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DadosDoBancoFalso> _dados = new(StringComparer.Ordinal);
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, EstadoDaFinalizacaoFalsa> _finalizacoes = new(StringComparer.Ordinal);
+
+    /// <summary>As sequences de um banco falso que a finalização ajusta, divididas como o estado do banco.</summary>
+    internal static EstadoDaFinalizacaoFalsa Finalizacao(string banco) => _finalizacoes.GetOrAdd(banco, _ => new EstadoDaFinalizacaoFalsa());
+
     /// <summary>Os dados de um banco falso que mudam durante o teste, divididos como o estado do banco.</summary>
     internal static DadosDoBancoFalso Dados(string banco) => _dados.GetOrAdd(banco, _ => new DadosDoBancoFalso());
 
@@ -923,6 +1011,7 @@ internal static class BancoFalso
         _bancos.TryRemove(banco, out _);
         _diarios.TryRemove(banco, out _);
         _dados.TryRemove(banco, out _);
+        _finalizacoes.TryRemove(banco, out _);
     }
 
     /// <summary>A existência de linhas do destino falso, como a cópia lê, com os defeitos.</summary>
@@ -1279,13 +1368,13 @@ internal sealed class DestinoFalso(string banco, LeitorEsquema? leitor, bool com
 
     public override MarcadorDestino Marcador { get; } = new MarcadorFalso(BancoFalso.Estado(banco), defeito);
 
-    public override LeitorDadosDestino Dados { get; } = new DadosDestinoFalsos(defeito);
+    public override LeitorDadosDestino Dados { get; } = new DadosDestinoFalsos(banco, defeito);
 
     public override DiarioExecucao Diario => _diario ??= new DiarioFalso(BancoFalso.Diario(banco), _bloqueio, defeito);
 
     public override GravadorEmLote Gravador => _gravador;
 
-    public override FinalizacaoDestino Finalizacao => _finalizacao ??= new FinalizacaoFalsa(_bloqueio, completo);
+    public override FinalizacaoDestino Finalizacao => _finalizacao ??= new FinalizacaoFalsa(_bloqueio, BancoFalso.Finalizacao(banco), completo, defeito);
 
     private readonly SessoesFalsas _sessoes = new(defeito);
     private readonly GravadorFalso _gravador = new(BancoFalso.Dados(banco), defeito);
@@ -2042,8 +2131,20 @@ internal sealed class ConcessaoFalsa(EstadoDoBancoFalso estado, Defeito defeito,
     }
 }
 
-internal sealed class DadosDestinoFalsos(Defeito defeito) : LeitorDadosDestino
+internal sealed class DadosDestinoFalsos(string banco, Defeito defeito) : LeitorDadosDestino
 {
+    public override Task<bool?> TemEstatisticasAsync(NomeObjeto tabela, CancellationToken cancelamento)
+    {
+        try
+        {
+            return Task.FromResult(BancoFalso.Finalizacao(banco).TemEstatisticas(tabela, defeito));
+        }
+        catch (DialetoRecusouException recusa)
+        {
+            return Task.FromException<bool?>(recusa);
+        }
+    }
+
     public override Task<bool> TemLinhasAsync(NomeObjeto tabela, CancellationToken cancelamento)
     {
         try
@@ -2139,6 +2240,67 @@ internal sealed class FixtureFalsa(bool completo, Defeito defeito, Func<EsquemaB
         var dados = BancoFalso.Dados(par.BancoDestino);
         dados.Travar([tabela], 1);
         return Task.FromResult<IAsyncDisposable>(new AoDescartar(() => dados.Travar([tabela], -1)));
+    }
+
+    public override async ValueTask<BancoDaFinalizacao> CriarBancoDaFinalizacaoAsync(CancellationToken cancelamento)
+    {
+        var banco = "finalizacao-" + Guid.NewGuid().ToString("N");
+        var destino = await _provedor.ConectarDestinoAsync(new SegredoConexao(banco), cancelamento);
+        return new BancoDaFinalizacao(destino, banco, () =>
+        {
+            BancoFalso.Esquecer(banco);
+            return ValueTask.CompletedTask;
+        });
+    }
+
+    public override Task<(long Valor, bool Chamada)> LerSequenceAsync(BancoDaFinalizacao banco, NomeObjeto sequence, CancellationToken cancelamento) =>
+        Task.FromResult(BancoFalso.Finalizacao(banco.Banco).Ler(sequence));
+
+    public override Task<IReadOnlyList<long>> CriarObjetosGrandesAsync(BancoDaFinalizacao banco, int quantos, bool alheios, CancellationToken cancelamento) =>
+        Task.FromResult(BancoFalso.Finalizacao(banco.Banco).CriarObjetosGrandes(quantos, alheios));
+
+    public override Task<int> ContarObjetosGrandesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento) =>
+        Task.FromResult(BancoFalso.Finalizacao(banco.Banco).ContarObjetosGrandes());
+
+    public override Task<IReadOnlyList<string>?> LerVisaoAsync(BancoDaFinalizacao banco, NomeObjeto visao, CancellationToken cancelamento) =>
+        Task.FromResult<IReadOnlyList<string>?>(BancoFalso.Finalizacao(banco.Banco).LerVisao(visao)?.Select(SemSentinelas).ToList());
+
+    private string SemSentinelas(string texto) => defeito != Defeito.SentinelaAusenteAntes
+        ? texto
+        : texto.Replace(EstadoDaFinalizacaoFalsa.SentinelaDaEstatistica, "", StringComparison.Ordinal)
+            .Replace(EstadoDaFinalizacaoFalsa.Residual, "", StringComparison.Ordinal)
+            .Replace(EstadoDaFinalizacaoFalsa.SentinelaDaVisao, "", StringComparison.Ordinal);
+
+    public override Task TrocarFonteDasVisoesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento)
+    {
+        BancoFalso.Finalizacao(banco.Banco).TrocarFonte();
+        return Task.CompletedTask;
+    }
+
+    // Com o defeito, a fixture lê sem os sentinelas: a pré-condição "presente antes" dos fatos é que tem de acusar.
+    public override Task<string> LerEstatisticasAsync(BancoDaFinalizacao banco, NomeObjeto tabela, CancellationToken cancelamento) =>
+        Task.FromResult(SemSentinelas(BancoFalso.Finalizacao(banco.Banco).LerEstatisticas(tabela)));
+
+    public override Task<string?> LerDefinicaoDaEstendidaAsync(BancoDaFinalizacao banco, NomeObjeto estatistica, CancellationToken cancelamento) =>
+        Task.FromResult(BancoFalso.Finalizacao(banco.Banco).LerDefinicao(estatistica));
+
+    public override Task<IAsyncDisposable> SegurarAsync(BancoDaFinalizacao banco, NomeObjeto objeto, CancellationToken cancelamento)
+    {
+        var estado = BancoFalso.Finalizacao(banco.Banco);
+        estado.Segurar(objeto, true);
+        return Task.FromResult<IAsyncDisposable>(new AoDescartar(() => estado.Segurar(objeto, false)));
+    }
+
+    public override Task DerrubarBloqueioAsync(BancoDaFinalizacao banco, CancellationToken cancelamento)
+    {
+        BancoFalso.Estado(banco.Banco).Soltar();
+        return Task.CompletedTask;
+    }
+
+    public override Task TrocarLinhasDasEstatisticasAsync(BancoDaFinalizacao banco, CancellationToken cancelamento)
+    {
+        BancoFalso.Finalizacao(banco.Banco).TrocarLinhasDasEstatisticas();
+        return Task.CompletedTask;
     }
 
     public override Task<int> ContarConexoesDeGravacaoAsync(ParDeBancos par, CancellationToken cancelamento) =>

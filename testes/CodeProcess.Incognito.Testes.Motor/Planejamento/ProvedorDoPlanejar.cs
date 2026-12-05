@@ -20,6 +20,7 @@ public enum Operacao
     LerUltimosValores,
     GravarMarcador,
     TemLinhas,
+    TemEstatisticas,
     AdquirirBloqueio,
     ConferirBloqueio,
     LiberarBloqueio,
@@ -108,6 +109,9 @@ internal sealed class ProvedorDoPlanejar(EsquemaBanco? origem = null, EsquemaBan
     /// <summary>Se cada tabela do destino tem linhas; nulo responde que nenhuma tem.</summary>
     internal Func<NomeObjeto, bool>? Linhas { get; init; }
 
+    /// <summary>A existência de estatísticas por tabela; sem ela, nula.</summary>
+    internal Func<NomeObjeto, bool?>? ComEstatisticas { get; init; }
+
     /// <summary>As concessões que o bloqueio do destino deu, na ordem.</summary>
     internal List<ConcessaoDoPlanejar> Concessoes { get; } = [];
 
@@ -161,7 +165,7 @@ internal sealed class ProvedorDoPlanejar(EsquemaBanco? origem = null, EsquemaBan
     internal List<(NomeObjeto Sequence, long Valor, bool Chamada, bool PodeBaixar)> Ajustes { get; } = [];
 
     /// <summary>O lote de large objects devolvido; o fim da varredura por padrão.</summary>
-    internal LoteApagado Lote { get; init; } = new() { Apagados = 0, Ultimo = null };
+    internal LoteApagado Lote { get; init; } = new() { Apagados = 0, Ultimo = null, EstatisticaLimpa = false };
 
     /// <summary>Os pontos de partida dos lotes pedidos, na ordem.</summary>
     internal List<long?> DepoisDe { get; } = [];
@@ -464,6 +468,9 @@ internal sealed class DadosDestinoDoPlanejar(ProvedorDoPlanejar provedor) : Leit
 {
     public override Task<bool> TemLinhasAsync(NomeObjeto tabela, CancellationToken cancelamento) =>
         provedor.Executar(Operacao.TemLinhas, destino: true, () => provedor.Linhas?.Invoke(tabela) == true, cancelamento);
+
+    public override Task<bool?> TemEstatisticasAsync(NomeObjeto tabela, CancellationToken cancelamento) =>
+        provedor.Executar(Operacao.TemEstatisticas, destino: true, () => provedor.ComEstatisticas?.Invoke(tabela), cancelamento);
 
     public override string ToString() => throw new InvalidOperationException(ProvedorDoPlanejar.Sentinela);
 

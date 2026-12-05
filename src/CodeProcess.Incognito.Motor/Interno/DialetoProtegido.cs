@@ -214,6 +214,30 @@ internal sealed partial class DialetoProtegido : IAsyncDisposable
     }
 
     /// <summary>
+    /// Se o destino guarda estatística do conteúdo de uma tabela ou materialized view (<see cref="LeitorDadosDestino.TemEstatisticasAsync"/>).
+    /// Qualquer exceção sai só com o código ou o tipo; uma recusa sai como recusa do plano.
+    /// </summary>
+    /// <param name="tabela">A tabela ou a view, como o catálogo do destino a guarda.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>Se há; nulo se o login não enxerga todas, o pior caso.</returns>
+    /// <exception cref="InvalidOperationException">O banco é a origem (defeito do motor).</exception>
+    /// <exception cref="PlanoRecusadoException">O dialeto recusou a leitura.</exception>
+    /// <exception cref="FalhaDialetoException">O dialeto falhou.</exception>
+    /// <exception cref="OperationCanceledException">Cancelado pelo chamador.</exception>
+    internal async Task<bool?> TemEstatisticasAsync(NomeObjeto tabela, CancellationToken cancelamento)
+    {
+        var destino = Destino("a existência de estatísticas só se lê no destino");
+        try
+        {
+            return await destino.Dados.TemEstatisticasAsync(tabela, cancelamento).ConfigureAwait(false);
+        }
+        catch (Exception excecao)
+        {
+            throw TraduzirSemMensagem(excecao, _provedor, "ler se uma tabela tem estatísticas", _lado, cancelamento, aceitaRecusa: true);
+        }
+    }
+
+    /// <summary>
     /// Tenta adquirir o bloqueio exclusivo de execução do destino, sem esperar. Qualquer exceção sai só com o código ou o
     /// tipo, e a recusa também é falha (saída 1).
     /// </summary>

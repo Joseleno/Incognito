@@ -130,6 +130,14 @@ internal sealed class ConexaoPostgreSql : IAsyncDisposable
                 await VerificarClienteAsync(conexao, cancelamento).ConfigureAwait(false);
             }
 
+            // O transaction_timeout (do 17 em diante) não vai no pacote de início, que o servidor antigo recusaria: posto no login
+            // ou no banco, mataria a sessão de controle, e com ela o bloqueio, no meio de uma operação longa da finalização.
+            if (versao >= 170000)
+            {
+                await using var semPrazo = new NpgsqlCommand("SET transaction_timeout = 0", conexao);
+                await semPrazo.ExecuteNonQueryAsync(cancelamento).ConfigureAwait(false);
+            }
+
             var impressao = await ImpressaoAsync(conexao, cancelamento).ConfigureAwait(false);
             return new ConexaoPostgreSql(fonte, conexao, origem, versao, nomes, construtor.SslMode, construtor.Host!, impressao);
         }

@@ -165,9 +165,57 @@ internal static class CodigosPostgreSql
     /// <summary>O login não lê o valor atual de uma sequence, ou ela não se lê na réplica (<c>UNLOGGED</c>).</summary>
     internal const string SequenceNaoLida = "INC3143";
 
+    /// <summary>O valor pedido para uma sequence do destino não cabe na faixa dela.</summary>
+    internal const string AjusteForaDaFaixa = "INC3144";
+
     /// <summary>A sequence pedida não existe, ou o nome é de outro tipo de objeto.</summary>
     internal const string SequenceInexistente = "INC3145";
 
+    /// <summary>Sobrou large object no destino que o login não apaga (de outro dono, ou criado durante a finalização).</summary>
+    internal const string ObjetoGrandeQueSobra = "INC3146";
+
+    /// <summary>O login do destino não atualiza uma materialized view, ou o dono dela não lê uma tabela que ela lê.</summary>
+    internal const string VisaoNaoAtualizada = "INC3147";
+
+    /// <summary>Uma função que a materialized view ou um índice de expressão chama depende do caminho de busca, que a conexão fixa.</summary>
+    internal const string FuncaoDependeDoCaminho = "INC3148";
+
+    /// <summary>
+    /// A consulta de uma materialized view falhou no servidor (dado, restrição, limite, estado da sessão, ou uma tabela estrangeira
+    /// lida por uma função, que o servidor recusa).
+    /// </summary>
+    internal const string ConsultaDaVisaoFalhou = "INC3149";
+
+    /// <summary>
+    /// As estatísticas de uma tabela ou materialized view não foram refeitas: o login não as atualiza, ou o banco pulou uma
+    /// relação, ou uma expressão de índice ou de estendida falhou (também a que lê, por uma função, uma tabela estrangeira).
+    /// </summary>
+    internal const string EstatisticasNaoAtualizadas = "INC3150";
+
+    /// <summary>As estatísticas de uma tabela ou materialized view não foram limpas: o login não as limpa.</summary>
+    internal const string EstatisticasNaoLimpas = "INC3151";
+
+    /// <summary>Um objeto da finalização estava em uso por outra sessão além do tempo-limite de espera.</summary>
+    internal const string ObjetoEmUso = "INC3152";
+
+    /// <summary>Uma operação da finalização falhou no servidor sem causa conhecida, ou a conexão caiu.</summary>
+    internal const string FinalizacaoFalhou = "INC3153";
+
     /// <summary>A tabela do maior ou do menor valor tem partição estrangeira: a leitura chegaria a outro servidor.</summary>
     internal const string ParticaoEstrangeiraNaLeitura = "INC3154";
+
+    /// <summary>O login do destino não lê e ajusta uma sequence: o ajuste compara com o valor atual, e precisa dos dois.</summary>
+    internal const string SequenceNaoAjustada = "INC3155";
+
+    /// <summary>A materialized view pedida não existe no destino.</summary>
+    internal const string VisaoInexistente = "INC3156";
+
+    /// <summary>A materialized view lê uma tabela estrangeira: atualizá-la traria dado de outro servidor.</summary>
+    internal const string VisaoRemota = "INC3157";
+
+    /// <summary>A tabela ou a materialized view das estatísticas não existe no destino.</summary>
+    internal const string AlvoDasEstatisticasInexistente = "INC3158";
+
+    /// <summary>A tabela das estatísticas tem uma descendente estrangeira: a análise traria dado de outro servidor.</summary>
+    internal const string AlvoDasEstatisticasRemoto = "INC3159";
 }

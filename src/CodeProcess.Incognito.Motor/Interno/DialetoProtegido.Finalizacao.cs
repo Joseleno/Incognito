@@ -55,7 +55,10 @@ internal sealed partial class DialetoProtegido
         return ajustou || !podeBaixar ? ajustou : throw Incoerente(operacao);
     }
 
-    /// <summary>Apaga um lote dos large objects do destino. O lote sem progresso é falha: o laço de quem chama não acabaria.</summary>
+    /// <summary>
+    /// Apaga um lote dos large objects do destino. O lote sem progresso é falha: o laço de quem chama não acabaria. A estatística
+    /// só se limpa no fim: o lote que segue e diz que a limpou se contradiz.
+    /// </summary>
     /// <param name="concessao">A concessão viva do bloqueio deste destino.</param>
     /// <param name="depoisDe">Até onde o lote anterior foi; nulo no primeiro.</param>
     /// <param name="cancelamento">Cancela o lote.</param>
@@ -74,7 +77,7 @@ internal sealed partial class DialetoProtegido
         var lote = await NaFinalizacaoAsync<LoteApagado?>(
             concessao, Operacao, async (finalizacao, token) => await finalizacao.ApagarObjetosGrandesAsync(depoisDe, token).ConfigureAwait(false), cancelamento).ConfigureAwait(false);
         return lote is null ? throw SemResultado(_provedor, Operacao, _lado)
-            : lote.Ultimo is { } ultimo ? depoisDe is null || ultimo > depoisDe ? lote : throw Incoerente(Operacao)
+            : lote.Ultimo is { } ultimo ? (depoisDe is null || ultimo > depoisDe) && !lote.EstatisticaLimpa ? lote : throw Incoerente(Operacao)
             : lote.Apagados == 0 ? lote
             : throw Incoerente(Operacao);
     }

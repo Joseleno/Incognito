@@ -404,32 +404,38 @@ public sealed class FinalizacaoNoEnvoltorioTestes
         }
     }
 
-    public static TheoryData<long?, int, long?, bool> Lotes => new()
+    public static TheoryData<long?, int, long?, bool, bool> Lotes => new()
     {
-        // O fim da varredura, no começo e no meio.
-        { null, 0, null, true },
-        { 10L, 0, null, true },
-        { null, 3, 12L, true },
-        { 10L, 3, 12L, true },
+        // O fim da varredura, no começo e no meio, com a estatística limpa ou não.
+        { null, 0, null, false, true },
+        { 10L, 0, null, false, true },
+        { null, 0, null, true, true },
+        { 10L, 0, null, true, true },
+        { null, 3, 12L, false, true },
+        { 10L, 3, 12L, false, true },
 
         // Os do lote sumiram entre a leitura e o apagar: nada apagado, e a varredura avança.
-        { 10L, 0, 12L, true },
+        { 10L, 0, 12L, false, true },
+
+        // A estatística só se limpa no fim: o lote que segue e diz que limpou se contradiz.
+        { null, 3, 12L, true, false },
+        { 10L, 0, 12L, true, false },
 
         // Sem progresso, o laço do motor não acabaria.
-        { Valor, 3, Valor, false },
-        { Valor + 1, 3, Valor, false },
-        { Valor, 0, Valor - 1, false },
+        { Valor, 3, Valor, false, false },
+        { Valor + 1, 3, Valor, false, false },
+        { Valor, 0, Valor - 1, false, false },
 
         // Apagou, e não diz até onde.
-        { null, 3, null, false },
-        { Valor, 3, null, false },
+        { null, 3, null, false, false },
+        { Valor, 3, null, true, false },
     };
 
     [Theory]
     [MemberData(nameof(Lotes))]
-    public async Task O_lote_sem_progresso_ou_que_se_contradiz_e_falha(long? depoisDe, int apagados, long? ultimo, bool aceito)
+    public async Task O_lote_sem_progresso_ou_que_se_contradiz_e_falha(long? depoisDe, int apagados, long? ultimo, bool limpa, bool aceito)
     {
-        var provedor = new ProvedorDoPlanejar { Lote = new LoteApagado { Apagados = apagados, Ultimo = ultimo } };
+        var provedor = new ProvedorDoPlanejar { Lote = new LoteApagado { Apagados = apagados, Ultimo = ultimo, EstatisticaLimpa = limpa } };
         await using var destino = await ConectarAsync(provedor);
         await using var concessao = await AdquirirAsync(destino);
         var emCurso = destino.ApagarObjetosGrandesAsync(concessao, depoisDe, TestContext.Current.CancellationToken);
@@ -437,7 +443,7 @@ public sealed class FinalizacaoNoEnvoltorioTestes
         if (aceito)
         {
             var lote = await emCurso;
-            Assert.Equal((apagados, ultimo), (lote.Apagados, lote.Ultimo));
+            Assert.Equal((apagados, ultimo, limpa), (lote.Apagados, lote.Ultimo, lote.EstatisticaLimpa));
             Assert.Equal([depoisDe], provedor.DepoisDe);
         }
         else

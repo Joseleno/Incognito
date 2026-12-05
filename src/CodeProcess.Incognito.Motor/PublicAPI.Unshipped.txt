@@ -521,6 +521,7 @@ CodeProcess.Incognito.Execucao.BloqueioDestinoException
 [INCX001]abstract CodeProcess.Incognito.Dialetos.DialetoDestino.Dados.get -> CodeProcess.Incognito.Dialetos.LeitorDadosDestino!
 [INCX001]abstract CodeProcess.Incognito.Dialetos.DialetoDestino.Marcador.get -> CodeProcess.Incognito.Dialetos.MarcadorDestino!
 [INCX001]abstract CodeProcess.Incognito.Dialetos.LeitorDadosDestino.TemLinhasAsync(CodeProcess.Incognito.Dialetos.NomeObjeto! tabela, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<bool>!
+[INCX001]abstract CodeProcess.Incognito.Dialetos.LeitorDadosDestino.TemEstatisticasAsync(CodeProcess.Incognito.Dialetos.NomeObjeto! tabela, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task<bool?>!
 [INCX001]abstract CodeProcess.Incognito.Dialetos.MarcadorDestino.GravarAsync(System.Guid identificador, System.DateTimeOffset gravadoEm, System.Threading.CancellationToken cancelamento) -> System.Threading.Tasks.Task!
 [INCX001]CodeProcess.Incognito.Dialetos.ChaveEstrangeira.DesligadaSemRestauracao.get -> bool?
 [INCX001]CodeProcess.Incognito.Dialetos.ChaveEstrangeira.DesligadaSemRestauracao.init -> void
@@ -804,6 +805,8 @@ CodeProcess.Incognito.Execucao.BloqueioDestinoException
 [INCX001]CodeProcess.Incognito.Dialetos.LoteApagado
 [INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.Apagados.get -> int
 [INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.Apagados.init -> void
+[INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.EstatisticaLimpa.get -> bool
+[INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.EstatisticaLimpa.init -> void
 [INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.LoteApagado() -> void
 [INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.Ultimo.get -> long?
 [INCX001]CodeProcess.Incognito.Dialetos.LoteApagado.Ultimo.init -> void

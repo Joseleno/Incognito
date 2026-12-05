@@ -164,3 +164,11 @@ carregá-los de um lado para o outro.
   sem a mensagem). O resultado é conferido antes de gravar (`INC4005`).
   Verificado por `TransformadoresDaExecucaoTestes`, `CopiaDaTabelaTestes`, `ExecucaoSobFalhaTestes` (o sentinela da
   coluna tratada e a chave canário em todos os desfechos) e `ExecutorInternoTestes`.
+- 2026-12-05: os resultados da finalização (`LoteApagado`, `EstatisticasAtualizadas`) e os pedidos e resultados das
+  leituras novas (`PedidoExtremos`, `ExtremoDeColuna`, `UltimoValor`) são entrada e saída do contrato de dialeto, como o
+  esquema lido: construtor público e propriedades `init` validadas. O que o dialeto diz e que, omitido, seria o caso
+  otimista é `required` (as três listas de `EstatisticasAtualizadas`, o `Ultimo` e a `EstatisticaLimpa` do lote), e as
+  listas são copiadas na entrada. O identificador de large object não aparece no texto, no depurador nem em exceção
+  (mensagem constante, sem `ActualValue`). As propriedades novas em tipos antigos do esquema são anuláveis, e o nulo é
+  tratado como o pior caso. Verificado por `FinalizacaoNaBaseTestes`, `NuloNuncaAprovaTestes` e
+  `PerturbacaoDoModeloTestes`.
