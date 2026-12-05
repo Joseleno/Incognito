@@ -88,6 +88,7 @@ internal sealed class DestinoPostgreSql : DialetoDestino
         Diario = new DiarioPostgreSql(conexao, _bloqueio, LancarSeDescartado);
         Sessoes = new SessoesVivas(conexao);
         _gravador = new GravadorPostgreSql(conexao, LancarSeDescartado);
+        Finalizacao = new FinalizacaoPostgreSql(conexao, _bloqueio, LancarSeDescartado);
     }
 
     /// <summary>As sessões de leitura vivas (e o gancho dos testes).</summary>
@@ -117,6 +118,8 @@ internal sealed class DestinoPostgreSql : DialetoDestino
     public override DiarioExecucao Diario { get; }
 
     public override GravadorEmLote Gravador => _gravador;
+
+    public override FinalizacaoDestino Finalizacao { get; }
 
     protected override Task<SessaoLeitura> AbrirLeituraAsyncCore(PedidoLeitura pedido, CancellationToken cancelamento) => Sessoes.AbrirAsync(pedido, cancelamento);
 

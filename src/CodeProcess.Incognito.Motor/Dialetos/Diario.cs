@@ -5,7 +5,8 @@ namespace CodeProcess.Incognito.Dialetos;
 /// <summary>
 /// O diário de execução no destino (esquema <c>incognito</c>): toda alteração do Incognito no esquema do destino passa por
 /// aqui e é registrada na mesma transação em que acontece, para que uma execução interrompida em qualquer ponto seja
-/// reparada sem perder uma chave estrangeira nem o estado de uma trigger.
+/// reparada sem perder uma chave estrangeira nem o estado de uma trigger. A exceção é a estatística estendida, que a finalização
+/// (<see cref="FinalizacaoDestino"/>) recria igual numa transação só e não precisa de reparo.
 /// </summary>
 /// <remarks>
 /// <para>

@@ -262,6 +262,11 @@ internal sealed partial class SessaoLeituraPostgreSql : SessaoLeitura
 
     internal static async Task ExecutarAsync(NpgsqlConnection conexao, string sql, CancellationToken cancelamento)
     {
+        if (sql.Length == 0)
+        {
+            return;
+        }
+
         await using var comando = new NpgsqlCommand(sql, conexao);
         await comando.ExecuteNonQueryAsync(cancelamento).ConfigureAwait(false);
     }
@@ -281,6 +286,9 @@ internal sealed partial class SessaoLeituraPostgreSql : SessaoLeitura
 internal sealed class LeitorDaSessaoPostgreSql(
     NpgsqlConnection conexao, bool emReplica, ArrayPool<byte> pool, Func<NpgsqlConnection, CancellationToken, Task>? antesDaConclusao) : LeitorDaSessao
 {
+    /// <summary>Gancho dos testes do dialeto, entre a conferência da tabela e a leitura dos extremos.</summary>
+    internal Func<CancellationToken, Task>? AntesDosExtremos { get; set; }
+
     // A leitura das linhas aberta e ainda não descartada, que o descarte da sessão descarta.
     private LeituraTabelaPostgreSql? _viva;
 
@@ -334,12 +342,12 @@ internal sealed class LeitorDaSessaoPostgreSql(
     /// <summary>A conexão do leitor.</summary>
     internal NpgsqlConnection Conexao => conexao;
 
-    protected override async Task<long?> LerMaiorValorAsyncCore(ReferenciaColuna coluna, CancellationToken cancelamento)
+    protected override async Task<IReadOnlyList<long?>> LerExtremosAsyncCore(PedidoExtremos pedido, CancellationToken cancelamento)
     {
         ConferirConexao();
         try
         {
-            return await LeitorEsquemaPostgreSql.NoPontoAsync(conexao, "leitura", ct => LerNoPontoAsync(coluna, ct), cancelamento).ConfigureAwait(false);
+            return await LeitorEsquemaPostgreSql.NoPontoAsync(conexao, "leitura", ct => LerNoPontoAsync(pedido, ct), cancelamento).ConfigureAwait(false);
         }
         catch (Exception erro) when ((ErrosDaLeitura.Traduzir(erro, emReplica, naAbertura: false) ?? SemConexao()) is { } traduzida)
         {
@@ -455,7 +463,7 @@ internal sealed class LeitorDaSessaoPostgreSql(
         }
     }
 
-    private async Task<long?> LerNoPontoAsync(ReferenciaColuna coluna, CancellationToken cancelamento)
+    private async Task<IReadOnlyList<long?>> LerNoPontoAsync(PedidoExtremos pedido, CancellationToken cancelamento)
     {
         await using (var sessao = new NpgsqlCommand(Sessao, conexao))
         {
@@ -467,32 +475,104 @@ internal sealed class LeitorDaSessaoPostgreSql(
             }
         }
 
-        uint oid;
-        bool particionada;
-        await using (var conferir = new NpgsqlCommand(LeitorDadosOrigemPostgreSql.ConsultaColuna, conexao))
+        await using (var texto = new NpgsqlCommand(SessaoIntacta, conexao))
         {
-            conferir.Parameters.Add(new NpgsqlParameter { Value = coluna.Tabela.Esquema, NpgsqlDbType = NpgsqlDbType.Text });
-            conferir.Parameters.Add(new NpgsqlParameter { Value = coluna.Tabela.Nome, NpgsqlDbType = NpgsqlDbType.Text });
-            conferir.Parameters.Add(new NpgsqlParameter { Value = coluna.Coluna, NpgsqlDbType = NpgsqlDbType.Text });
+            if (await texto.ExecuteScalarAsync(cancelamento).ConfigureAwait(false) is not true)
+            {
+                throw ErrosDaLeitura.TextoTrocado();
+            }
+        }
+
+        // O tipo de cada coluna, nunca só o da primeira: o cast de outro tipo falharia com o valor na mensagem do servidor.
+        uint oid = 0;
+        var particionada = false;
+        var colunas = new List<(string Nome, short Numero)>();
+        foreach (var coluna in pedido.Itens.Select(item => item.Coluna).Distinct(StringComparer.Ordinal))
+        {
+            await using var conferir = new NpgsqlCommand(LeitorDadosOrigemPostgreSql.ConsultaColuna, conexao);
+            conferir.Parameters.Add(new NpgsqlParameter { Value = pedido.Tabela.Esquema, NpgsqlDbType = NpgsqlDbType.Text });
+            conferir.Parameters.Add(new NpgsqlParameter { Value = pedido.Tabela.Nome, NpgsqlDbType = NpgsqlDbType.Text });
+            conferir.Parameters.Add(new NpgsqlParameter { Value = coluna, NpgsqlDbType = NpgsqlDbType.Text });
             await using var leitor = await conferir.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
             if (!await leitor.ReadAsync(cancelamento).ConfigureAwait(false) || leitor.IsDBNull(1) || !leitor.GetBoolean(1))
             {
                 throw new DialetoRecusouException(
                     CodigosPostgreSql.ColunaNaoInteira,
-                    "O maior valor só se lê de uma coluna smallint, integer ou bigint de uma tabela: a tabela ou a coluna não existe, ou é de outro tipo.");
+                    "Os extremos só se leem de uma coluna smallint, integer ou bigint de uma tabela: a tabela ou a coluna não existe, ou é de outro tipo.");
             }
 
             particionada = leitor.GetBoolean(0);
             oid = leitor.GetFieldValue<uint>(2);
+            colunas.Add((coluna, leitor.GetInt16(3)));
         }
 
-        var tabela = (particionada ? "" : "ONLY ") + CitacaoPostgreSql.Citar(coluna.Tabela);
+        var tabela = (particionada ? "" : "ONLY ") + CitacaoPostgreSql.Citar(pedido.Tabela);
         await SessaoLeituraPostgreSql.ExecutarAsync(conexao, $"LOCK TABLE {tabela} IN ACCESS SHARE MODE NOWAIT", cancelamento).ConfigureAwait(false);
-        await ConferirGuardaAsync(oid, particionada, coluna.Tabela, cancelamento).ConfigureAwait(false);
+        await ConferirGuardaAsync(oid, particionada, pedido.Tabela, cancelamento).ConfigureAwait(false);
+        await LeitorDadosOrigemPostgreSql.ConferirParticoesAsync(conexao, oid, particionada, cancelamento).ConfigureAwait(false);
+        await ConferirColunasAsync(tabela, oid, colunas, cancelamento).ConfigureAwait(false);
 
-        var citada = CitacaoPostgreSql.Citar(coluna.Coluna);
-        await using var comando = new NpgsqlCommand($"SELECT pg_catalog.max({citada})::pg_catalog.int8 FROM {tabela}", conexao);
-        return await comando.ExecuteScalarAsync(cancelamento).ConfigureAwait(false) is long valor ? valor : null;
+        // Uma subconsulta por extremo, com a faixa por parâmetro: assim cada uma usa o índice da coluna dela.
+        await using var comando = new NpgsqlCommand { Connection = conexao };
+        var extremos = new List<string>();
+        foreach (var item in pedido.Itens)
+        {
+            comando.Parameters.Add(new NpgsqlParameter { Value = item.Faixa.Minimo, NpgsqlDbType = NpgsqlDbType.Bigint });
+            var de = $"${comando.Parameters.Count}";
+            comando.Parameters.Add(new NpgsqlParameter { Value = item.Faixa.Maximo, NpgsqlDbType = NpgsqlDbType.Bigint });
+            var ate = $"${comando.Parameters.Count}";
+            var coluna = CitacaoPostgreSql.Citar(item.Coluna);
+            extremos.Add(item.Extremo == Extremo.Maior
+                ? $"(SELECT pg_catalog.max({coluna})::pg_catalog.int8 FROM {tabela} WHERE {coluna} BETWEEN {de} AND {ate})"
+                : $"(SELECT pg_catalog.min({coluna})::pg_catalog.int8 FROM {tabela} WHERE {coluna} BETWEEN {de} AND {ate})");
+        }
+
+        comando.CommandText = $"SELECT {string.Join(", ", extremos)}";
+        if (AntesDosExtremos is not null)
+        {
+            await AntesDosExtremos(cancelamento).ConfigureAwait(false);
+        }
+
+        // A recusa da estrangeira vale só para esta consulta: depois dela, volta ao que a conexão tinha.
+        await SessaoLeituraPostgreSql.ExecutarAsync(conexao, LeitorDadosOrigemPostgreSql.RecusaDeEstrangeira(Versao), cancelamento).ConfigureAwait(false);
+        long?[] valores;
+        try
+        {
+            await using var lidos = await comando.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
+            await lidos.ReadAsync(cancelamento).ConfigureAwait(false);
+            valores = [.. pedido.Itens.Select((_, indice) => lidos.IsDBNull(indice) ? (long?)null : lidos.GetInt64(indice))];
+        }
+        catch (PostgresException erro) when (erro.SqlState == PostgresErrorCodes.ObjectNotInPrerequisiteState)
+        {
+            throw LeitorDadosOrigemPostgreSql.ComEstrangeira();
+        }
+
+        await SessaoLeituraPostgreSql.ExecutarAsync(conexao, LeitorDadosOrigemPostgreSql.RecusaDeEstrangeira(Versao, "DEFAULT"), cancelamento).ConfigureAwait(false);
+
+        // De novo: a trava de leitura barra o TRUNCATE e a troca da coluna, e não o ATTACH.
+        await ConferirGuardaAsync(oid, particionada, pedido.Tabela, cancelamento).ConfigureAwait(false);
+        return valores;
+    }
+
+    private int Versao => (conexao.PostgreSqlVersion.Major * 10000) + conexao.PostgreSqlVersion.Minor;
+
+    // Com a tabela travada, a coluna já não muda até o fim da leitura.
+    private async Task ConferirColunasAsync(string tabela, uint oid, List<(string Nome, short Numero)> colunas, CancellationToken cancelamento)
+    {
+        bool iguais;
+        try
+        {
+            iguais = await LeitorDadosOrigemPostgreSql.SaoAsColunasAsync(conexao, tabela, oid, colunas, cancelamento).ConfigureAwait(false);
+        }
+        catch (PostgresException erro) when (LeitorDadosOrigemPostgreSql.DeColunaTrocada(erro))
+        {
+            iguais = false;
+        }
+
+        if (!iguais)
+        {
+            throw ErrosDaLeitura.TabelaMudou();
+        }
     }
 }
 
@@ -547,7 +627,7 @@ internal static class ErrosDaLeitura
     /// <summary>A tabela mudou depois do início da leitura, ou tem uma alteração pendente.</summary>
     internal static IncognitoException TabelaMudou() => new(
         CodigosPostgreSql.TabelaMudou,
-        "A tabela mudou na origem depois do início da leitura (foi esvaziada, reescrita, trocada ou teve partição anexada ou destacada), ou tem uma alteração pendente: a leitura foi interrompida em vez de voltar incompleta.");
+        "A tabela mudou depois do início da leitura (foi esvaziada, reescrita, trocada, teve uma coluna trocada ou teve partição anexada ou destacada), ou tem uma alteração pendente: a leitura foi interrompida em vez de voltar incompleta.");
 
     private static IncognitoException ConflitoNaReplica() => new(
         CodigosPostgreSql.ConflitoNaReplica,

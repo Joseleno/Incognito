@@ -68,7 +68,7 @@ public sealed class LeitorEsquemaPostgreSqlTestes(ServidorPostgreSql servidor)
         // As permissões vêm do catálogo atual, e a tabela vem do instante da transação: apagada no meio por outra sessão, ela
         // continua na leitura, e as capacidades ficam sem resposta (nunca "sim"); as colunas, todas sem leitura; e a
         // segurança por linha, ligada pelo instante da transação, também para o dono quando ela é forçada. A materialized view
-        // do leitor que some também fica sem resposta (no 15 e no 16, a posse continuaria dizendo "sim").
+        // do leitor que some também fica sem resposta (no 15 e no 16, a posse continuaria dizendo "sim"), e a sequence que ele lia.
         var cancelamento = TestContext.Current.CancellationToken;
         var banco = await servidor.ClonarModeloAsync(cancelamento);
         try
@@ -78,7 +78,8 @@ public sealed class LeitorEsquemaPostgreSqlTestes(ServidorPostgreSql servidor)
                 "CREATE TABLE loja.sumida (id bigint, nota text); ALTER TABLE loja.sumida ENABLE ROW LEVEL SECURITY; GRANT SELECT (id) ON loja.sumida TO incognito_leitor; "
                 + "CREATE TABLE loja.sumida_propria (id bigint); ALTER TABLE loja.sumida_propria OWNER TO incognito_leitor; "
                 + "ALTER TABLE loja.sumida_propria ENABLE ROW LEVEL SECURITY; ALTER TABLE loja.sumida_propria FORCE ROW LEVEL SECURITY; "
-                + "CREATE MATERIALIZED VIEW loja.mv_sumida AS SELECT 1 AS um; ALTER MATERIALIZED VIEW loja.mv_sumida OWNER TO incognito_leitor;",
+                + "CREATE MATERIALIZED VIEW loja.mv_sumida AS SELECT 1 AS um; ALTER MATERIALIZED VIEW loja.mv_sumida OWNER TO incognito_leitor; "
+                + "CREATE SEQUENCE loja.seq_sumida; GRANT SELECT ON SEQUENCE loja.seq_sumida TO incognito_leitor;",
                 cancelamento);
             await using var conexao = new NpgsqlConnection(servidor.StringDeConexao(banco, ServidorPostgreSql.Leitor, servidor.SenhaLeitor));
             await conexao.OpenAsync(cancelamento);
@@ -88,7 +89,7 @@ public sealed class LeitorEsquemaPostgreSqlTestes(ServidorPostgreSql servidor)
                 await instante.ExecuteScalarAsync(cancelamento);
             }
 
-            await servidor.ExecutarAsync(banco, "DROP TABLE loja.sumida, loja.sumida_propria; DROP MATERIALIZED VIEW loja.mv_sumida", cancelamento);
+            await servidor.ExecutarAsync(banco, "DROP TABLE loja.sumida, loja.sumida_propria; DROP MATERIALIZED VIEW loja.mv_sumida; DROP SEQUENCE loja.seq_sumida", cancelamento);
             var acesso = await LeitorEsquemaPostgreSql.LerAcessoAsync(conexao, servidor.Versao, cancelamento);
             var sumida = acesso.Tabelas[new NomeObjeto("loja", "sumida")];
 
@@ -96,12 +97,19 @@ public sealed class LeitorEsquemaPostgreSqlTestes(ServidorPostgreSql servidor)
                 sumida is
                 {
                     PodeLer: null, PodeInserir: null, PodeGravarIdentidade: null, PodeEsvaziar: null, PodeReferenciar: null, PodeAlterarRestricoes: null,
-                    PodeDesligarTriggers: null, LeituraFiltradaPorLinha: true, EscritaRestritaPorLinha: true,
+                    PodeDesligarTriggers: null, LeituraFiltradaPorLinha: true, EscritaRestritaPorLinha: true, PodeAtualizarEstatisticas: null,
                 },
                 "A tabela apagada no meio da leitura saiu com permissões.");
             Assert.Equal(["id", "nota"], sumida.ColunasSemLeitura);
-            Assert.True(acesso.Tabelas[new NomeObjeto("loja", "sumida_propria")] is { PodeLer: null, LeituraFiltradaPorLinha: true }, "A tabela forçada do leitor saiu sem a segurança por linha.");
-            Assert.True(acesso.Objetos.TryGetValue((new NomeObjeto("loja", "mv_sumida"), false), out var limpar) && limpar is null, "A materialized view apagada no meio da leitura saiu com resposta.");
+            Assert.True(
+                acesso.Tabelas[new NomeObjeto("loja", "sumida_propria")] is { PodeLer: null, LeituraFiltradaPorLinha: true, PodeAtualizarEstatisticas: null },
+                "A tabela forçada do leitor saiu sem a segurança por linha, ou com a estatística dela.");
+            Assert.True(
+                acesso.Objetos.TryGetValue((new NomeObjeto("loja", "mv_sumida"), false), out var visao) && visao is { Pode: null, Estatisticas: null },
+                "A materialized view apagada no meio da leitura saiu com resposta.");
+            Assert.True(
+                acesso.Objetos.TryGetValue((new NomeObjeto("loja", "seq_sumida"), true), out var sequence) && sequence is { Pode: null, LeUltimoValor: null },
+                "A sequence apagada no meio da leitura saiu com resposta.");
             Assert.True(acesso.Tabelas[new NomeObjeto("loja", "parcial")] is { PodeLer: false, ColunasSemLeitura: ["nota"] }, "A tabela que continua mudou de permissões.");
         }
         finally
@@ -432,6 +440,373 @@ public sealed class LeitorEsquemaPostgreSqlTestes(ServidorPostgreSql servidor)
         finally
         {
             await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task As_sequences_sao_lidas_com_sentido_faixa_inicio_e_ciclo()
+    {
+        // A faixa de cada tipo, o padrão da descendente (do -1 ao menor do tipo), o início fora da ponta, a faixa de dois valores
+        // só, a identity e as bordas do bigint. Lidas pelo leitor, que não tem privilégio em nenhuma.
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = $"inc_avulso_{Guid.NewGuid():N}";
+        try
+        {
+            await servidor.ExecutarAsync("postgres", $"CREATE DATABASE {banco} TEMPLATE template0", cancelamento);
+            await servidor.ExecutarAsync(
+                banco,
+                "CREATE SEQUENCE public.a_padrao; CREATE SEQUENCE public.b_pequena AS smallint; CREATE SEQUENCE public.c_inteira AS integer INCREMENT 10 START 70; "
+                + "CREATE SEQUENCE public.d_descendente INCREMENT -1; CREATE SEQUENCE public.e_descendente_pequena AS smallint INCREMENT -3 CYCLE; "
+                + "CREATE SEQUENCE public.f_meio MINVALUE -50 MAXVALUE 50 START 7 CYCLE; CREATE SEQUENCE public.g_dois_so MINVALUE 9 MAXVALUE 10 START 10 CYCLE; "
+                + "CREATE SEQUENCE public.h_bordas MINVALUE -9223372036854775808 MAXVALUE 9223372036854775807 START -9223372036854775808 INCREMENT 9223372036854775807; "
+                + "CREATE TABLE public.t (i_identity smallint GENERATED ALWAYS AS IDENTITY (INCREMENT -2 MINVALUE -90 MAXVALUE -10 START -20)); "
+                + "SELECT nextval('public.f_meio');",
+                cancelamento);
+
+            var esquema = await LerComoLeitorAsync(banco, cancelamento);
+
+            Assert.Equal<(string, long?, long?, long?, long?, bool?)>(
+                [
+                    ("a_padrao", 1, 1, long.MaxValue, 1, false),
+                    ("b_pequena", 1, 1, short.MaxValue, 1, false),
+                    ("c_inteira", 10, 1, int.MaxValue, 70, false),
+                    ("d_descendente", -1, long.MinValue, -1, -1, false),
+                    ("e_descendente_pequena", -3, short.MinValue, -1, -1, true),
+                    ("f_meio", 1, -50, 50, 7, true),
+                    ("g_dois_so", 1, 9, 10, 10, true),
+                    ("h_bordas", long.MaxValue, long.MinValue, long.MaxValue, long.MinValue, false),
+                    ("t_i_identity_seq", -2, -90, -10, -20, false),
+                ],
+                esquema.Sequences.Select(sequence => (sequence.Nome.Nome, sequence.Incremento, sequence.Minimo, sequence.Maximo, sequence.Inicio, sequence.Ciclica)).ToArray());
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Theory]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task O_que_sai_desligado_e_o_que_o_ANALYZE_nao_refaz(bool visao)
+    {
+        // O lido contra o banco: o que, pelo alvo ou pelo índice pela metade, guarda o valor antigo depois de trocar as linhas e
+        // analisar é o que sai desligado, na tabela e na materialized view.
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = $"inc_avulso_{Guid.NewGuid():N}";
+        var trocar = " SELECT 'novo', 'novo', 'novo' FROM generate_series(1, 300); ";
+        try
+        {
+            await servidor.ExecutarAsync("postgres", $"CREATE DATABASE {banco} TEMPLATE template0", cancelamento);
+            await servidor.ExecutarAsync(
+                banco,
+                "CREATE TABLE public.base (a text, b text, c text) WITH (autovacuum_enabled = off); "
+                + "INSERT INTO public.base SELECT 'antigo', 'antigo', 'antigo' FROM generate_series(1, 300); "
+                + (visao ? "CREATE MATERIALIZED VIEW public.alvo AS SELECT a, b, c FROM public.base; " : "ALTER TABLE public.base RENAME TO alvo; ")
+                + "CREATE STATISTICS public.s_coluna (mcv) ON a, b FROM public.alvo; CREATE STATISTICS public.s_coluna_com_alvo (mcv) ON a, b FROM public.alvo; "
+                + "CREATE STATISTICS public.s_desligada (mcv) ON b, c FROM public.alvo; CREATE STATISTICS public.s_expressao (mcv) ON b, (lower(a)) FROM public.alvo; "
+                + "CREATE STATISTICS public.s_mista (mcv) ON a, (lower(b)) FROM public.alvo; CREATE STATISTICS public.s_outra (mcv) ON b, c FROM public.alvo; "
+                + "CREATE INDEX i_desligado ON public.alvo (lower(b)); CREATE INDEX i_ligado ON public.alvo (lower(a)); CREATE INDEX i_morto ON public.alvo (reverse(reverse(a))); "
+                + "CREATE INDEX i_nao_pronto ON public.alvo (reverse(reverse(b))); CREATE INDEX i_so_invalido ON public.alvo (reverse(reverse(c))); "
+                + "ANALYZE public.alvo; "
+                + (visao ? "ALTER MATERIALIZED VIEW" : "ALTER TABLE") + " public.alvo ALTER COLUMN a SET STATISTICS 0; "
+                + "ALTER STATISTICS public.s_coluna_com_alvo SET STATISTICS 50; ALTER STATISTICS public.s_desligada SET STATISTICS 0; "
+                + "ALTER INDEX public.i_desligado ALTER COLUMN 1 SET STATISTICS 0; "
+                + (visao
+                    ? $"TRUNCATE public.base; INSERT INTO public.base{trocar}REFRESH MATERIALIZED VIEW public.alvo; "
+                    : $"TRUNCATE public.alvo; INSERT INTO public.alvo{trocar}")
+                + "UPDATE pg_catalog.pg_index SET indisvalid = false, indisready = relname = 'i_so_invalido', indislive = relname <> 'i_morto' "
+                + "FROM pg_catalog.pg_class c WHERE c.oid = indexrelid AND relname IN ('i_morto', 'i_nao_pronto', 'i_so_invalido'); "
+                + (visao ? "ALTER MATERIALIZED VIEW" : "ALTER TABLE") + " public.alvo SET (autovacuum_enabled = off);",
+                cancelamento);
+
+            // Em outra transação: no 15, o alvo do índice ainda não vale para o ANALYZE da transação que o trocou.
+            await servidor.ExecutarAsync(banco, "ANALYZE public.alvo", cancelamento);
+
+            var antigas = (string[]?)await servidor.ConsultarAsync(
+                banco,
+                "SELECT array_agg(e.nome ORDER BY e.nome COLLATE \"C\") FROM ("
+                + "SELECT 'coluna ' || s.attname, s.most_common_vals::text FROM pg_catalog.pg_stats s WHERE s.schemaname = 'public' AND s.tablename = 'alvo' "
+                + "UNION ALL SELECT 'indice ' || s.tablename, s.most_common_vals::text FROM pg_catalog.pg_stats s WHERE s.schemaname = 'public' AND starts_with(s.tablename, 'i_') "
+                + "UNION ALL SELECT 'estendida ' || s.statistics_name, s.most_common_vals::text FROM pg_catalog.pg_stats_ext s WHERE s.statistics_schemaname = 'public') AS e (nome, valores) "
+                + "WHERE e.valores LIKE '%antigo%'",
+                cancelamento);
+            var esquema = await LerComoLeitorAsync(banco, cancelamento);
+            var tabela = esquema.Tabelas.SingleOrDefault(lida => lida.Nome.Nome == "alvo");
+            var residual = esquema.ObjetosResiduais.SingleOrDefault(lido => lido.Nome.Nome == "alvo");
+            var colunas = visao ? residual!.ColunasComEstatisticasDesligadas : [.. tabela!.Colunas.Where(coluna => coluna.EstatisticasDesligadas == true).Select(coluna => coluna.Nome)];
+            var estendidas = visao ? residual!.EstatisticasEstendidas : tabela!.EstatisticasEstendidas;
+            var indices = visao ? residual!.IndicesDeExpressao : tabela!.IndicesDeExpressao;
+
+            Assert.NotNull(antigas);
+            Assert.NotNull(colunas);
+            Assert.Equal(6, estendidas?.Count);
+            Assert.Equal(5, indices?.Count);
+            var desligadas = colunas.Select(coluna => $"coluna {coluna}")
+                .Concat(estendidas!.Where(estendida => estendida.Desligada == true).Select(estendida => $"estendida {estendida.Nome.Nome}"))
+                .Concat(indices!.Where(indice => indice.Desligada == true).Select(indice => $"indice {indice.Nome}"));
+            Assert.Equal(["coluna a", "estendida s_coluna", "estendida s_coluna_com_alvo", "estendida s_desligada", "estendida s_mista", "indice i_desligado", "indice i_morto", "indice i_nao_pronto"], antigas);
+            Assert.Equal(antigas, desligadas.Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task O_alvo_padrao_e_o_zero_sao_lidos_iguais_em_toda_versao()
+    {
+        // O padrão é -1 até o 16 e nulo do 17 em diante (também o que voltou a ele): só o zero desliga. Lido pelo leitor, que
+        // não tem privilégio em nada.
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = $"inc_avulso_{Guid.NewGuid():N}";
+        try
+        {
+            await servidor.ExecutarAsync("postgres", $"CREATE DATABASE {banco} TEMPLATE template0", cancelamento);
+            await servidor.ExecutarAsync(
+                banco,
+                "CREATE TABLE public.t (padrao text, zero text, um text, maximo text, de_volta text, gerada text GENERATED ALWAYS AS (upper(zero)) STORED); "
+                + "ALTER TABLE public.t ALTER COLUMN zero SET STATISTICS 0, ALTER COLUMN um SET STATISTICS 1, ALTER COLUMN maximo SET STATISTICS 10000, ALTER COLUMN de_volta SET STATISTICS 0, ALTER COLUMN gerada SET STATISTICS 0; "
+                + "ALTER TABLE public.t ALTER COLUMN de_volta SET STATISTICS -1; "
+                + "CREATE INDEX i_padrao ON public.t (upper(padrao)); CREATE INDEX i_zero ON public.t (padrao, upper(zero)); CREATE INDEX i_um ON public.t (upper(um)); "
+                + "CREATE INDEX i_de_volta ON public.t (upper(de_volta), lower(de_volta)) INCLUDE (um); CREATE INDEX i_sem_expressao ON public.t (zero) WHERE upper(zero) <> ''; "
+                + "ALTER INDEX public.i_zero ALTER COLUMN 2 SET STATISTICS 0; ALTER INDEX public.i_um ALTER COLUMN 1 SET STATISTICS 1; "
+                + "ALTER INDEX public.i_de_volta ALTER COLUMN 1 SET STATISTICS 0; ALTER INDEX public.i_de_volta ALTER COLUMN 1 SET STATISTICS -1; "
+                + "CREATE STATISTICS public.s_padrao ON padrao, zero FROM public.t; CREATE STATISTICS public.s_zero ON padrao, um FROM public.t; "
+                + "CREATE STATISTICS public.s_um ON (upper(um)) FROM public.t; CREATE STATISTICS public.s_de_volta (mcv) ON um, (upper(zero)) FROM public.t; "
+                + "ALTER STATISTICS public.s_zero SET STATISTICS 0; ALTER STATISTICS public.s_um SET STATISTICS 1; "
+                + "ALTER STATISTICS public.s_de_volta SET STATISTICS 0; ALTER STATISTICS public.s_de_volta SET STATISTICS -1; CREATE TABLE public.vazia (id integer);",
+                cancelamento);
+
+            var esquema = await LerComoLeitorAsync(banco, cancelamento);
+            var t = esquema.Tabelas.Single(tabela => tabela.Nome.Nome == "t");
+            var vazia = esquema.Tabelas.Single(tabela => tabela.Nome.Nome == "vazia");
+
+            Assert.Equal<(string, bool?)>(
+                [("padrao", false), ("zero", true), ("um", false), ("maximo", false), ("de_volta", false), ("gerada", true)],
+                t.Colunas.Select(coluna => (coluna.Nome, coluna.EstatisticasDesligadas)).ToArray());
+            Assert.Equal<(string, bool?)>(
+                [("i_de_volta", false), ("i_padrao", false), ("i_um", false), ("i_zero", true)],
+                t.IndicesDeExpressao!.Select(indice => (indice.Nome, indice.Desligada)).ToArray());
+            Assert.Equal<(string, bool?, bool?)>(
+                [("public.s_de_volta", false, true), ("public.s_padrao", true, false), ("public.s_um", false, true), ("public.s_zero", true, false)],
+                t.EstatisticasEstendidas!.Select(estendida => (estendida.Nome.ToString(), estendida.Desligada, estendida.TemExpressao)).ToArray());
+            Assert.True(vazia is { EstatisticasEstendidas: [], IndicesDeExpressao: [] }, "A tabela sem objeto que guarda estatística saiu sem resposta.");
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task A_materialized_view_que_le_tabela_estrangeira_e_marcada_por_qualquer_caminho()
+    {
+        // Tudo criado sem dado: nada é lido. As views do "sim": direto, numa junção, por view de view, pela raiz de dois níveis
+        // de partição, por uma subpartição, pela avó de uma filha estrangeira (também com ONLY, o pior caso) e por uma view que
+        // volta à própria materialized view. As do "não": a tabela comum, a partição comum ao lado da estrangeira, a mãe e a
+        // irmã comuns, outra materialized view que lê a estrangeira (marcada ela mesma), a função (dependência incompleta), a
+        // regra de INSERT de uma view (que a atualização não usa) e a partição que foi desanexada.
+        var esquema = await LerBancoAvulsoAsync(
+            "",
+            "CREATE EXTENSION file_fdw; CREATE SERVER arquivos FOREIGN DATA WRAPPER file_fdw; "
+            + "CREATE FOREIGN TABLE public.remota (id integer) SERVER arquivos OPTIONS (filename '/dev/null'); CREATE TABLE public.comum (id integer); "
+            + "CREATE TABLE public.raiz (id integer, parte integer) PARTITION BY LIST (id); CREATE TABLE public.raiz_1 PARTITION OF public.raiz FOR VALUES IN (1); "
+            + "CREATE TABLE public.raiz_2 PARTITION OF public.raiz FOR VALUES IN (2) PARTITION BY LIST (parte); "
+            + "CREATE FOREIGN TABLE public.raiz_2_remota PARTITION OF public.raiz_2 FOR VALUES IN (1) SERVER arquivos OPTIONS (filename '/dev/null'); "
+            + "CREATE TABLE public.avo (id integer); CREATE TABLE public.filha () INHERITS (public.avo); CREATE TABLE public.irma () INHERITS (public.avo); "
+            + "CREATE FOREIGN TABLE public.neta () INHERITS (public.filha) SERVER arquivos OPTIONS (filename '/dev/null'); "
+            + "CREATE TABLE public.solta (id integer) PARTITION BY LIST (id); CREATE FOREIGN TABLE public.desanexada PARTITION OF public.solta FOR VALUES IN (1) SERVER arquivos OPTIONS (filename '/dev/null'); "
+            + "ALTER TABLE public.solta DETACH PARTITION public.desanexada; "
+            + "CREATE VIEW public.v1 AS SELECT id FROM public.remota; CREATE VIEW public.v2 AS SELECT c.id FROM public.comum c WHERE c.id IN (SELECT id FROM public.v1); "
+            + "CREATE VIEW public.v_volta AS SELECT 1 AS id; "
+            + "CREATE MATERIALIZED VIEW public.sim_volta AS SELECT id FROM public.v_volta WITH NO DATA; "
+            + "CREATE OR REPLACE VIEW public.v_volta AS SELECT s.id FROM public.sim_volta s CROSS JOIN public.remota r; "
+            + "CREATE VIEW public.v_regra AS SELECT id FROM public.comum; CREATE RULE r_regra AS ON INSERT TO public.v_regra DO INSTEAD INSERT INTO public.comum SELECT id FROM public.remota; "
+            + "CREATE FUNCTION public.le_remota() RETURNS bigint STABLE LANGUAGE sql AS 'SELECT count(*) FROM public.remota'; "
+            + "CREATE MATERIALIZED VIEW public.sim_direta AS SELECT count(*) AS total FROM public.remota WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.sim_juncao AS SELECT c.id FROM public.comum c LEFT JOIN public.remota r ON r.id = c.id WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.sim_por_views AS SELECT id FROM public.v2 WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.sim_raiz AS SELECT id FROM public.raiz WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.sim_subparticao AS SELECT id FROM public.raiz_2 WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.sim_avo AS SELECT id FROM public.avo WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.sim_so_avo AS SELECT id FROM ONLY public.avo WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.nao_comum AS SELECT id FROM public.comum WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.nao_particao AS SELECT id FROM public.raiz_1 WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.nao_irma AS SELECT id FROM public.irma WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.nao_outra AS SELECT total FROM public.sim_direta WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.nao_funcao AS SELECT public.le_remota() AS total WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.nao_regra AS SELECT id FROM public.v_regra WITH NO DATA; "
+            + "CREATE MATERIALIZED VIEW public.nao_desanexada AS SELECT id FROM public.solta WITH NO DATA;",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal<(string, bool?)>(
+            [
+                ("nao_comum", false), ("nao_desanexada", false), ("nao_funcao", false), ("nao_irma", false), ("nao_outra", false), ("nao_particao", false), ("nao_regra", false),
+                ("sim_avo", true), ("sim_direta", true), ("sim_juncao", true), ("sim_por_views", true), ("sim_raiz", true), ("sim_so_avo", true), ("sim_subparticao", true), ("sim_volta", true),
+            ],
+            esquema.ObjetosResiduais.Select(residual => (residual.Nome.Nome, residual.LeTabelaEstrangeira)).ToArray());
+
+        // As dependências entre as materialized views continuam as de antes.
+        Assert.Equal(["nao_funcao", "sim_volta"], esquema.ObjetosResiduais.Where(residual => residual.DependenciasIncompletas == true).Select(residual => residual.Nome.Nome));
+        Assert.Equal([("nao_outra", "public.sim_direta")], esquema.ObjetosResiduais.SelectMany(residual => residual.DependeDe.Select(lida => (residual.Nome.Nome, lida.ToString()))));
+    }
+
+    [Theory]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_permissao_de_estatistica_vale_pela_tabela_pelo_banco_e_pelo_MAINTAIN(bool donoDoBanco)
+    {
+        // Cada relação com o que o login tem nela: nada, a posse (também por papel), a posse ou o privilégio num esquema sem
+        // USAGE, o MAINTAIN concedido, o tirado do próprio dono e o do papel do sistema (do 17 em diante). A resposta é a do
+        // próprio servidor: o ANALYZE do login, pulado com aviso ou recusado, é "não".
+        var cancelamento = TestContext.Current.CancellationToken;
+        var dezessete = servidor.Versao >= 170000;
+        var login = $"inc_login_{Guid.NewGuid():N}";
+        var papel = $"inc_papel_{Guid.NewGuid():N}";
+        var senha = ServidorPostgreSql.NovaSenha();
+        var banco = $"inc_avulso_{Guid.NewGuid():N}";
+        string[] todas = ["public.alheia", "public.propria", "public.do_papel", "fechado.propria", "public.mantida", "public.revogada", "fechado.mantida"];
+        string[] proprias = ["public.propria", "fechado.propria", "public.revogada"];
+        string[] mantidas = ["public.mantida", "fechado.mantida"];
+        string[] publicas = donoDoBanco ? ["public.alheia", "public.propria", "public.do_papel", "public.mantida", "public.revogada"]
+            : dezessete ? ["public.propria", "public.do_papel", "public.mantida"]
+            : ["public.propria", "public.do_papel", "public.revogada"];
+        await servidor.ExecutarAsync("postgres", $"CREATE ROLE {login} LOGIN PASSWORD '{senha}'; CREATE ROLE {papel}; GRANT {papel} TO {login};", cancelamento);
+        try
+        {
+            await servidor.ExecutarAsync("postgres", $"CREATE DATABASE {banco} TEMPLATE template0{(donoDoBanco ? $" OWNER {login}" : "")}", cancelamento);
+            await servidor.ExecutarAsync(
+                banco,
+                "CREATE SCHEMA fechado; GRANT USAGE ON SCHEMA public TO PUBLIC; "
+                + string.Concat(todas.Select(nome => $"CREATE TABLE {nome} (id integer); CREATE MATERIALIZED VIEW {nome}_mv AS SELECT 1 AS um; "))
+                + string.Concat(proprias.Select(nome => $"ALTER TABLE {nome} OWNER TO {login}; ALTER MATERIALIZED VIEW {nome}_mv OWNER TO {login}; "))
+                + $"ALTER TABLE public.do_papel OWNER TO {papel}; ALTER MATERIALIZED VIEW public.do_papel_mv OWNER TO {papel}; "
+                + (dezessete
+                    ? string.Concat(mantidas.Select(nome => $"GRANT MAINTAIN ON {nome}, {nome}_mv TO {login}; "))
+                      + $"REVOKE MAINTAIN ON public.revogada, public.revogada_mv FROM {login};"
+                    : ""),
+                cancelamento);
+            var conexao = new NpgsqlConnection(servidor.StringDeConexao(banco, login, senha) + ";Pooling=false");
+            await using (conexao)
+            {
+                await conexao.OpenAsync(cancelamento);
+                await using var origem = await _provedor.ConectarOrigemAsync(new SegredoConexao(servidor.StringDeConexao(banco, login, senha)), cancelamento);
+                var acesso = (await origem.Esquema.LerAsync(cancelamento)).Acesso!;
+                var lidas = acesso.Tabelas.Select(permissoes => (Nome: permissoes.Tabela.ToString(), permissoes.PodeAtualizarEstatisticas))
+                    .Concat(acesso.Residuais.Select(permissoes => (Nome: permissoes.Nome.ToString(), permissoes.PodeAtualizarEstatisticas)))
+                    .OrderBy(par => par.Nome, StringComparer.Ordinal)
+                    .ToArray();
+                var doServidor = new List<(string, bool?)>();
+                foreach (var (nome, _) in lidas)
+                {
+                    doServidor.Add((nome, await AnalisaAsync(conexao, nome, cancelamento)));
+                }
+
+                Assert.Equal(doServidor, lidas.Select(par => (par.Nome, par.PodeAtualizarEstatisticas)).ToList());
+                Assert.Equal(
+                    publicas.Concat(publicas.Select(nome => nome + "_mv")).Order(StringComparer.Ordinal),
+                    lidas.Where(par => par.PodeAtualizarEstatisticas == true).Select(par => par.Nome));
+                Assert.Equal(14, lidas.Length);
+                Assert.All(lidas, par => Assert.NotNull(par.PodeAtualizarEstatisticas));
+            }
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+            await servidor.ExecutarAsync("postgres", $"DROP ROLE IF EXISTS {login}, {papel}", CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task A_leitura_do_valor_atual_da_sequence_exige_o_SELECT_e_o_esquema()
+    {
+        // A resposta é a do próprio servidor: a leitura direta do valor pelo login.
+        var cancelamento = TestContext.Current.CancellationToken;
+        var login = $"inc_login_{Guid.NewGuid():N}";
+        var leTudo = $"inc_le_tudo_{Guid.NewGuid():N}";
+        var senha = ServidorPostgreSql.NovaSenha();
+        var banco = $"inc_avulso_{Guid.NewGuid():N}";
+        await servidor.ExecutarAsync(
+            "postgres",
+            $"CREATE ROLE {login} LOGIN PASSWORD '{senha}'; CREATE ROLE {leTudo} LOGIN PASSWORD '{senha}'; GRANT pg_read_all_data TO {leTudo};",
+            cancelamento);
+        try
+        {
+            await servidor.ExecutarAsync("postgres", $"CREATE DATABASE {banco} TEMPLATE template0", cancelamento);
+            await servidor.ExecutarAsync(
+                banco,
+                "CREATE SCHEMA fechado; GRANT USAGE ON SCHEMA public TO PUBLIC; "
+                + "CREATE SEQUENCE public.nada; CREATE SEQUENCE public.com_select; CREATE SEQUENCE public.com_usage; CREATE SEQUENCE public.com_update; "
+                + "CREATE SEQUENCE public.propria; CREATE SEQUENCE fechado.com_select; "
+                + $"GRANT SELECT ON SEQUENCE public.com_select, fechado.com_select TO {login}; GRANT USAGE ON SEQUENCE public.com_usage TO {login}; "
+                + $"GRANT UPDATE ON SEQUENCE public.com_update TO {login}; ALTER SEQUENCE public.propria OWNER TO {login};",
+                cancelamento);
+
+            Assert.Equal(["public.com_select", "public.propria"], await ConferirAsync(login));
+            Assert.Equal(
+                ["fechado.com_select", "public.com_select", "public.com_update", "public.com_usage", "public.nada", "public.propria"],
+                await ConferirAsync(leTudo));
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+            await servidor.ExecutarAsync("postgres", $"DROP ROLE IF EXISTS {login}, {leTudo}", CancellationToken.None);
+        }
+
+        // As que o login lê, pela leitura do esquema, iguais às que o servidor deixa ler.
+        async Task<string[]> ConferirAsync(string quem)
+        {
+            await using var conexao = new NpgsqlConnection(servidor.StringDeConexao(banco, quem, senha) + ";Pooling=false");
+            await conexao.OpenAsync(cancelamento);
+            await using var origem = await _provedor.ConectarOrigemAsync(new SegredoConexao(servidor.StringDeConexao(banco, quem, senha)), cancelamento);
+            var lidas = (await origem.Esquema.LerAsync(cancelamento)).Acesso!.Sequences;
+            foreach (var sequence in lidas)
+            {
+                Assert.Equal((sequence.Nome.ToString(), (bool?)await ValeAsync(conexao, $"SELECT s.last_value, s.is_called FROM {sequence.Nome} s", cancelamento)), (sequence.Nome.ToString(), sequence.PodeLerUltimoValor));
+            }
+
+            Assert.Equal(6, lidas.Count);
+            return [.. lidas.Where(sequence => sequence.PodeLerUltimoValor == true).Select(sequence => sequence.Nome.ToString())];
+        }
+    }
+
+    // Se o ANALYZE de uma relação vale para o login da conexão: sem recusa e sem aviso (o servidor avisa e pula a que o login
+    // não pode analisar).
+    private static async Task<bool> AnalisaAsync(NpgsqlConnection conexao, string relacao, CancellationToken cancelamento)
+    {
+        var avisos = 0;
+        void Contar(object remetente, NpgsqlNoticeEventArgs aviso) => avisos += aviso.Notice.InvariantSeverity == "WARNING" ? 1 : 0;
+        conexao.Notice += Contar;
+        try
+        {
+            return await ValeAsync(conexao, $"ANALYZE {relacao}", cancelamento) && avisos == 0;
+        }
+        finally
+        {
+            conexao.Notice -= Contar;
+        }
+    }
+
+    // Se o comando passa, ou falha por falta de privilégio (42501).
+    private static async Task<bool> ValeAsync(NpgsqlConnection conexao, string sql, CancellationToken cancelamento)
+    {
+        try
+        {
+            await using var comando = new NpgsqlCommand(sql, conexao);
+            await comando.ExecuteNonQueryAsync(cancelamento);
+            return true;
+        }
+        catch (PostgresException erro) when (erro.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+        {
+            return false;
         }
     }
 

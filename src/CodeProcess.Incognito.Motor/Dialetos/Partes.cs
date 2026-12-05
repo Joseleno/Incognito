@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 
 namespace CodeProcess.Incognito.Dialetos;
@@ -23,9 +24,9 @@ public abstract class LeitorEsquema
 }
 
 /// <summary>
-/// A leitura de dados da origem que o <c>planejar</c> precisa: só agregados de uma coluna, nunca uma linha. O valor lido é
-/// de coluna tratada: nenhuma exceção, mensagem ou registro do dialeto o traz, e o motor traduz qualquer exceção desta parte
-/// só com o código.
+/// A leitura de dados da origem, fora da cópia: só agregados de uma coluna e o valor atual das sequences, nunca uma linha. O
+/// valor lido é de coluna tratada (o da sequence costuma ser o maior dela): nenhuma exceção, mensagem ou registro do dialeto o
+/// traz, e o motor traduz qualquer exceção desta parte só com o código.
 /// </summary>
 [Experimental(ContratoExperimental.Diagnostico)]
 public abstract class LeitorDadosOrigem
@@ -34,12 +35,63 @@ public abstract class LeitorDadosOrigem
     /// O maior valor não nulo de uma coluna <c>Inteiro</c> do esquema lido, nas linhas que a cópia lê da tabela: numa
     /// particionada, as de todas as partições; nas outras, só as da própria tabela, sem as herdeiras de herança clássica.
     /// Lê na conexão de controle, numa transação só de leitura, e não escreve no banco. A segurança por linha nunca filtra
-    /// a leitura em silêncio: o dialeto falha se ela valer para o login.
+    /// a leitura em silêncio: o dialeto falha se ela valer para o login. A tabela com partição estrangeira é recusada: lê-la
+    /// chegaria a outro servidor.
     /// </summary>
     /// <param name="coluna">A tabela e a coluna, como o catálogo as guarda.</param>
     /// <param name="cancelamento">Cancela a leitura.</param>
     /// <returns>O maior valor; nulo quando nenhuma linha tem valor na coluna.</returns>
     public abstract Task<long?> LerMaiorValorAsync(ReferenciaColuna coluna, CancellationToken cancelamento);
+
+    /// <summary>
+    /// O valor atual de cada sequence, com a marca que diz se ele já saiu dela. Lê na conexão de controle, numa transação só de
+    /// leitura, sem avançar a sequence. O motor só pede as que o login lê (<see cref="PermissoesSequence.PodeLerUltimoValor"/>):
+    /// a que ele não lê, a que não existe e o nome que não é de sequence fazem a leitura falhar, e nunca saem com um valor.
+    /// </summary>
+    /// <param name="sequences">As sequences, como o catálogo as guarda, sem repetidas; a lista vazia não chega ao banco.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>O valor de cada sequence pedida, nem a mais nem a menos.</returns>
+    /// <exception cref="ArgumentNullException">Lista nula ou com item nulo.</exception>
+    /// <exception cref="ArgumentException">Sequence repetida.</exception>
+    public async Task<IReadOnlyDictionary<NomeObjeto, UltimoValor>> LerUltimosValoresAsync(IReadOnlyList<NomeObjeto> sequences, CancellationToken cancelamento)
+    {
+        var copia = Lista.Copiar(sequences, nameof(sequences));
+        if (copia.Distinct().Count() != copia.Count)
+        {
+            throw new ArgumentException("A lista das sequences tem sequence repetida.", nameof(sequences));
+        }
+
+        return copia.Count == 0
+            ? new Dictionary<NomeObjeto, UltimoValor>()
+            : await LerUltimosValoresAsyncCore(copia, cancelamento).ConfigureAwait(false);
+    }
+
+    /// <summary>A leitura do valor atual das sequences: ao menos uma, sem repetidas.</summary>
+    /// <param name="sequences">As sequences.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>O valor de cada sequence pedida.</returns>
+    protected abstract Task<IReadOnlyDictionary<NomeObjeto, UltimoValor>> LerUltimosValoresAsyncCore(IReadOnlyList<NomeObjeto> sequences, CancellationToken cancelamento);
+}
+
+/// <summary>
+/// O valor atual de uma sequence. Pode ser o maior valor de uma coluna tratada: nem o texto do objeto nem o depurador o mostram.
+/// </summary>
+[Experimental(ContratoExperimental.Diagnostico)]
+[DebuggerDisplay(nameof(UltimoValor))]
+public sealed class UltimoValor
+{
+    /// <summary>O valor.</summary>
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    public required long Valor { get; init; }
+
+    /// <summary>
+    /// Se o valor já saiu da sequence: o próximo é o seguinte. Se não (ela nunca foi chamada, ou recomeçou dele), o próximo é o
+    /// próprio valor.
+    /// </summary>
+    public required bool Chamada { get; init; }
+
+    /// <inheritdoc/>
+    public override string ToString() => nameof(UltimoValor);
 }
 
 /// <summary>
@@ -59,6 +111,21 @@ public abstract class LeitorDadosDestino
     /// <param name="cancelamento">Cancela a leitura.</param>
     /// <returns>Se há linha.</returns>
     public abstract Task<bool> TemLinhasAsync(NomeObjeto tabela, CancellationToken cancelamento);
+
+    /// <summary>
+    /// Se o banco guarda estatística do conteúdo de uma tabela ou materialized view: a dela (também a herdada, que fica de
+    /// quando ela teve filhas), a dos índices de expressão dela e a das estatísticas estendidas sobre ela; sem descer às
+    /// partições. Lê na conexão de controle, só pela existência, sem trazer o conteúdo, e não escreve no banco. O que o login
+    /// não enxerga nunca conta como ausente.
+    /// </summary>
+    /// <param name="tabela">A tabela ou a view, como o catálogo a guarda.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>
+    /// Verdadeiro se há alguma com conteúdo (a estatística criada e nunca calculada não conta); falso só se o login enxerga
+    /// todas e não há nenhuma; nulo se ele não enxerga todas (o motor trata como verdadeiro).
+    /// </returns>
+    /// <exception cref="DialetoRecusouException">A tabela não existe, ou não é tabela nem materialized view.</exception>
+    public abstract Task<bool?> TemEstatisticasAsync(NomeObjeto tabela, CancellationToken cancelamento);
 }
 
 /// <summary>

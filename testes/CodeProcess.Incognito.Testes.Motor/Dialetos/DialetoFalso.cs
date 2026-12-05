@@ -62,6 +62,27 @@ public enum Defeito
     ChavePrimariaForaDeOrdem,
     TipoDeTabelaTrocado,
     SequenceOmitida,
+    SequenceComIncrementoTrocado,
+    SequenceComMaximoTrocado,
+    SequenceComFaixaInvertida,
+    SequenceComInicioForaDaFaixa,
+    EstatisticasDaColunaTrocadas,
+    EstendidaRepetida,
+    EstendidasNaoInformadas,
+    IndiceDeExpressaoRepetido,
+    IndicesDeExpressaoNaoInformados,
+    PodeLerUltimoValorTrocado,
+    PodeAtualizarEstatisticasTrocado,
+    EstatisticasDaVisaoTrocadas,
+    EstatisticasEmObjetosGrandes,
+    LeTabelaEstrangeiraTrocado,
+    ObjetosGrandesComTabelaEstrangeira,
+    ColunasDaVisaoSemEstatisticasTrocadas,
+    ColunasDaVisaoSemEstatisticasForaDeOrdem,
+    EstendidaDaVisaoRepetida,
+    EstendidasDaVisaoNaoInformadas,
+    IndiceDeExpressaoDaVisaoTrocado,
+    ObjetosGrandesComEstatisticas,
     SituacaoTrocadaNoDestino,
     SituacaoTrocadaForaDaMatriz,
     MascaraTrocadaNoDestino,
@@ -159,6 +180,18 @@ public enum Defeito
     MaiorValorSoDaRaiz,
     MaiorValorComHerdeiras,
     MaiorValorComTextoNaRecusa,
+
+    // Os últimos valores: sem a chamada, o ilegível como zero, e com o valor lido na falha. Os extremos: o menor pelo maior, sem a
+    // faixa, com a faixa aberta numa ponta, fora da ordem, com as herdeiras, e o tipo conferido só na primeira coluna.
+    UltimoValorSemChamada,
+    UltimoValorIlegivelComoZero,
+    UltimoValorNaFalha,
+    ExtremoTrocado,
+    ExtremoSemFaixa,
+    ExtremoSemAPonta,
+    ExtremosForaDeOrdem,
+    ExtremoComHerdeiras,
+    ExtremoConfereSoAPrimeira,
 
     // O marcador: não informado, não persiste entre instâncias, vaza o texto do comentário alheio ou do inválido na recusa, lê o inválido
     // como ausente, sobrescreve o comentário alheio, e a origem não o lê.
@@ -300,6 +333,50 @@ public enum Defeito
     GravacaoIgnoraCancelamento,
     GravacaoNaoAtomica,
     GravacaoNaoAtomicaInventa,
+    AjusteSemAChamada,
+    AjusteBaixaSemPoder,
+    AjusteComparaOValor,
+    AjusteForaDaFaixa,
+    AjusteSemPermissao,
+    LoteApagaAlheio,
+    LoteSemConferenciaFinal,
+    LoteContaAMais,
+    LoteLimpaNoMeio,
+    LoteNaoDizALimpeza,
+    LoteDizALimpezaSemLimpar,
+    LoteSobraComIdentificador,
+    VisaoEsvaziadaComDado,
+    VisaoAdiadaComoErro,
+    VisaoFalhaComValor,
+    VisaoRemotaAtualizada,
+    AnaliseSemLinhasOmitida,
+    AnaliseNaoRefeitosOmitidos,
+    AnaliseNaoRefaz,
+    AnalisePuladaEmSilencio,
+    AnaliseRemota,
+    LimpezaAntesOmitida,
+    LimpezaSoDaRaiz,
+    LimpezaSoDoProprio,
+    LimpezaSemOsIndices,
+    LimpezaNaoRecriaAEstendida,
+    LimpezaPerdeAEstendida,
+    LimpezaPerdeOAlvo,
+    LimpezaOmiteONaoLimpo,
+    LimpezaTudoSemAsColunas,
+    LimpezaParcialApagaTudo,
+    LimpezaPuladaEmSilencio,
+    LimpezaRemota,
+    EstatisticasInvisiveisComoAusentes,
+    EstatisticasHerdadasIgnoradas,
+    EstatisticasDaVaziaIgnoradas,
+    EstatisticasInventadas,
+    FinalizacaoSemConcessao,
+    FinalizacaoNaoPercebeQueda,
+    FinalizacaoSeguradaIgnorada,
+    FinalizacaoSeguradaSemCodigo,
+    FalhaDaFinalizacaoComInterna,
+    FalhaDaFinalizacaoComValorNoData,
+    SentinelaAusenteAntes,
 }
 
 /// <summary>
@@ -334,6 +411,7 @@ internal static class BancoFalso
             Tabela(
                 "tipos",
                 Texto("texto"),
+                Inteiro("id"),
                 Comum("dados", "jsonb", SituacaoTipo.ComRessalva),
                 Comum("versao", "rowversion", SituacaoTipo.SuportadoPorExclusao),
                 Clonar(Texto("codigo"), (nameof(ColunaEsquema.TipoNativo), "loja.codigo"), (nameof(ColunaEsquema.Situacao), SituacaoTipo.ComRessalva), (nameof(ColunaEsquema.Tipo), null),
@@ -447,6 +525,14 @@ internal static class BancoFalso
                         new() { Nome = "ex_indexada_email", Referencias = Referencias("email") },
                     ],
                     Triggers = [new() { Nome = "tg_desligada", Ligada = false, Herdada = false }, new() { Nome = "tg_ligada", Ligada = true, Herdada = false }],
+
+                    // Uma estendida em outro esquema, a de expressão com o alvo zero, e um índice não único entre os de expressão.
+                    EstatisticasEstendidas =
+                    [
+                        new() { Nome = new NomeObjeto("apoio", "est_indexada"), Desligada = false, TemExpressao = false },
+                        new() { Nome = Nome("est_indexada"), Desligada = true, TemExpressao = true },
+                    ],
+                    IndicesDeExpressao = [new() { Nome = "ix_indexada_expressoes", Desligada = false }, new() { Nome = "ix_indexada_minusculo", Desligada = true }],
                 },
 
                 // A chave primária com sobreposição proibida: uma exclusão que cita todas as colunas dela, sem índice primário.
@@ -469,7 +555,7 @@ internal static class BancoFalso
                     Clonar(Comum("ativo", "boolean", SituacaoTipo.Suportado), (nameof(ColunaEsquema.Tipo), TipoColuna.Booleano)),
                     Clonar(Comum("identificador", "uuid", SituacaoTipo.Suportado), (nameof(ColunaEsquema.Tipo), TipoColuna.Uuid)),
                     Clonar(Texto("curto"), (nameof(ColunaEsquema.TipoNativo), "varchar"), (nameof(ColunaEsquema.Colacao), _semCaixa), (nameof(ColunaEsquema.Comprimento), Limite(20, UnidadeComprimento.PontosDeCodigo))),
-                    Clonar(Texto("fixo"), (nameof(ColunaEsquema.TipoNativo), "char"), (nameof(ColunaEsquema.IgnoraEspacoFinalPeloTipo), true), (nameof(ColunaEsquema.Comprimento), Limite(3, UnidadeComprimento.PontosDeCodigo))),
+                    Clonar(Texto("fixo"), (nameof(ColunaEsquema.TipoNativo), "char"), (nameof(ColunaEsquema.IgnoraEspacoFinalPeloTipo), true), (nameof(ColunaEsquema.Comprimento), Limite(3, UnidadeComprimento.PontosDeCodigo)), (nameof(ColunaEsquema.EstatisticasDesligadas), true)),
                     Clonar(Texto("email"), (nameof(ColunaEsquema.TipoNativo), "citext"), (nameof(ColunaEsquema.IgnoraCaixaPeloTipo), true)),
                     Clonar(Texto("largo"), (nameof(ColunaEsquema.TipoNativo), "nvarchar"), (nameof(ColunaEsquema.Colacao), _comRegras), (nameof(ColunaEsquema.Comprimento), Limite(30, UnidadeComprimento.UnidadesUtf16))),
                     Clonar(Inteiro("pequeno"), (nameof(ColunaEsquema.TipoNativo), "smallint"), (nameof(ColunaEsquema.Faixa), new FaixaInteira { Minimo = short.MinValue, Maximo = short.MaxValue }))),
@@ -491,9 +577,17 @@ internal static class BancoFalso
         }
 
         // O banco completo informa a publicação e a assinatura de cada tabela, com uma partição publicada sozinha e outra
-        // tabela assinada; o incompleto não informa.
+        // tabela assinada, e os objetos que guardam estatística; o incompleto não informa.
         return completo
-            ? [.. tabelas.Select(tabela => Clonar(tabela, (nameof(TabelaEsquema.Publicada), tabela.Nome.Equals(Nome("pedidos_2026"))), (nameof(TabelaEsquema.Assinada), tabela.Nome.Equals(Nome("contatos")))))]
+            ?
+            [
+                .. tabelas.Select(tabela => Clonar(
+                    tabela,
+                    (nameof(TabelaEsquema.Publicada), tabela.Nome.Equals(Nome("pedidos_2026"))),
+                    (nameof(TabelaEsquema.Assinada), tabela.Nome.Equals(Nome("contatos"))),
+                    (nameof(TabelaEsquema.EstatisticasEstendidas), tabela.EstatisticasEstendidas ?? []),
+                    (nameof(TabelaEsquema.IndicesDeExpressao), tabela.IndicesDeExpressao ?? []))),
+            ]
             : tabelas;
     }
 
@@ -519,16 +613,45 @@ internal static class BancoFalso
             sequences.Add(new() { Nome = Nome("contadores_sempre_seq"), Colunas = [Coluna("contadores", "sempre")] });
         }
 
-        return sequences;
+        // O banco completo informa a definição de cada uma, com uma descendente e cíclica; o incompleto não informa.
+        return completo
+            ?
+            [
+                .. sequences.Select(sequence => sequence.Nome.Equals(Nome("seq_avulsa"))
+                    ? Definida(sequence, incremento: -5, minimo: -1000, maximo: 500, inicio: 400, ciclica: true)
+                    : Definida(sequence, incremento: 1, minimo: 1, maximo: long.MaxValue, inicio: 1, ciclica: false)),
+            ]
+            : sequences;
     }
 
-    // Uma materialized view que lê outras duas (uma vazia) e passa por função.
+    private static SequenceEsquema Definida(SequenceEsquema sequence, long incremento, long minimo, long maximo, long inicio, bool ciclica) => Clonar(
+        sequence,
+        (nameof(SequenceEsquema.Incremento), incremento),
+        (nameof(SequenceEsquema.Minimo), minimo),
+        (nameof(SequenceEsquema.Maximo), maximo),
+        (nameof(SequenceEsquema.Inicio), inicio),
+        (nameof(SequenceEsquema.Ciclica), ciclica));
+
+    private static ObjetoResidual SemEstatisticaPropria(string nome, bool populada, bool estrangeira) => new()
+    {
+        Nome = Nome(nome),
+        Tipo = TipoObjetoResidual.VisaoMaterializada,
+        DependeDe = [],
+        DependenciasIncompletas = false,
+        Populada = populada,
+        LeTabelaEstrangeira = estrangeira,
+        ColunasComEstatisticasDesligadas = [],
+        EstatisticasEstendidas = [],
+        IndicesDeExpressao = [],
+    };
+
+    // Uma materialized view que lê outras duas (uma vazia), passa por função e guarda estatística própria.
     internal static List<ObjetoResidual> Residuais(bool completo) =>
         completo
             ?
             [
-                new() { Nome = Nome("mv_base"), Tipo = TipoObjetoResidual.VisaoMaterializada, DependeDe = [], DependenciasIncompletas = false, Populada = false },
-                new() { Nome = Nome("mv_clientes"), Tipo = TipoObjetoResidual.VisaoMaterializada, DependeDe = [], DependenciasIncompletas = false, Populada = true },
+                SemEstatisticaPropria("mv_base", populada: false, estrangeira: true),
+                SemEstatisticaPropria("mv_clientes", populada: true, estrangeira: false),
                 new()
                 {
                     Nome = Nome("resumo_vendas"),
@@ -536,6 +659,14 @@ internal static class BancoFalso
                     DependeDe = [Nome("mv_base"), Nome("mv_clientes")],
                     DependenciasIncompletas = true,
                     Populada = true,
+                    LeTabelaEstrangeira = false,
+                    ColunasComEstatisticasDesligadas = ["total", "canal"],
+                    EstatisticasEstendidas =
+                    [
+                        new() { Nome = new NomeObjeto("apoio", "est_resumo"), Desligada = true, TemExpressao = false },
+                        new() { Nome = Nome("est_resumo"), Desligada = false, TemExpressao = true },
+                    ],
+                    IndicesDeExpressao = [new() { Nome = "ix_resumo_expressao", Desligada = true }, new() { Nome = "ix_resumo_outro", Desligada = false }],
                 },
                 new() { Nome = new NomeObjeto("pg_catalog", "pg_largeobject"), Tipo = TipoObjetoResidual.ObjetosGrandes },
             ]
@@ -558,11 +689,15 @@ internal static class BancoFalso
         ? new()
         {
             Banco = new(PodeMarcarBanco: true, PodeCriarEsquema: true),
-            Tabelas = new(true, true, true, true, true, true, true, false, false),
+            Tabelas = new(true, true, true, true, true, true, true, false, false) { PodeAtualizarEstatisticas = true },
             ExcecoesDasTabelas = new Dictionary<NomeObjeto, PermissoesTabelaEsperadas>
             {
-                [Nome("externa")] = new(false, false, false, false, false, false, false, false, false) { ColunasSemLeitura = ["linha"] },
+                [Nome("externa")] = new(false, false, false, false, false, false, false, false, false) { ColunasSemLeitura = ["linha"], PodeAtualizarEstatisticas = true },
             },
+            PodeAtualizarEstatisticas = true,
+            ExcecoesDasEstatisticas = new Dictionary<NomeObjeto, bool?> { [Nome("mv_base")] = false },
+            PodeLerUltimoValor = true,
+            ExcecoesDosUltimosValores = new Dictionary<NomeObjeto, bool?> { [Nome("contadores_sempre_seq")] = false },
             PodeLimpar = true,
             ExcecoesDosResiduais = new Dictionary<NomeObjeto, bool?> { [Nome("mv_clientes")] = false },
             PodeAjustar = true,
@@ -571,8 +706,11 @@ internal static class BancoFalso
         : new()
         {
             Banco = new(PodeMarcarBanco: false, PodeCriarEsquema: false),
-            Tabelas = new(true, false, false, false, false, false, false, false, false),
+            Tabelas = new(true, false, false, false, false, false, false, false, false) { PodeAtualizarEstatisticas = false },
             ExcecoesDasTabelas = ExcecoesDaOrigem(defeito),
+            PodeAtualizarEstatisticas = false,
+            PodeLerUltimoValor = false,
+            ExcecoesDosUltimosValores = new Dictionary<NomeObjeto, bool?> { [Nome("seq_avulsa")] = true, [Nome("seq_numero")] = true },
             PodeLimpar = false,
             PodeAjustar = false,
         };
@@ -582,8 +720,8 @@ internal static class BancoFalso
     {
         var excecoes = new Dictionary<NomeObjeto, PermissoesTabelaEsperadas>
         {
-            [Nome("canonicos")] = new(false, false, false, false, false, false, false, false, false) { ColunasSemLeitura = ["valor", "dia"] },
-            [Nome("segredos")] = new(true, false, false, false, false, false, false, true, true),
+            [Nome("canonicos")] = new(false, false, false, false, false, false, false, false, false) { ColunasSemLeitura = ["valor", "dia"], PodeAtualizarEstatisticas = false },
+            [Nome("segredos")] = new(true, false, false, false, false, false, false, true, true) { PodeAtualizarEstatisticas = false },
         };
         if (defeito == Defeito.ExcecaoDeAcessoInexistente)
         {
@@ -612,6 +750,7 @@ internal static class BancoFalso
                 PodeDesligarTriggers = par.Permissoes.PodeDesligarTriggers,
                 LeituraFiltradaPorLinha = par.Permissoes.LeituraFiltradaPorLinha,
                 EscritaRestritaPorLinha = par.Permissoes.EscritaRestritaPorLinha,
+                PodeAtualizarEstatisticas = par.Permissoes.PodeAtualizarEstatisticas,
             }),
         ],
         Residuais =
@@ -621,6 +760,9 @@ internal static class BancoFalso
                 Nome = residual.Nome,
                 Tipo = residual.Tipo,
                 PodeLimpar = lado.ExcecoesDosResiduais.TryGetValue(residual.Nome, out var limpar) ? limpar : lado.PodeLimpar,
+                PodeAtualizarEstatisticas = residual.Tipo != TipoObjetoResidual.VisaoMaterializada ? null
+                    : lado.ExcecoesDasEstatisticas.TryGetValue(residual.Nome, out var estatisticas) ? estatisticas
+                    : lado.PodeAtualizarEstatisticas,
             }),
         ],
         Sequences =
@@ -629,6 +771,7 @@ internal static class BancoFalso
             {
                 Nome = sequence.Nome,
                 PodeAjustar = lado.ExcecoesDasSequences.TryGetValue(sequence.Nome, out var ajustar) ? ajustar : lado.PodeAjustar,
+                PodeLerUltimoValor = lado.ExcecoesDosUltimosValores.TryGetValue(sequence.Nome, out var valor) ? valor : lado.PodeLerUltimoValor,
             }),
         ],
     };
@@ -690,13 +833,62 @@ internal static class BancoFalso
             : Caso.Inexistente<TransporteEsperado>("banco falso sem transporte"),
         MaioresValores = new()
         {
-            Comum = new(Coluna("itens", "pedido"), 31),
-            SemValor = new(Coluna("itens", "numero"), null),
-            SoNegativos = new(Coluna("itens", "loja"), -4),
-            Particionada = completo ? Caso.Presente(new MaiorValorEsperado(Coluna("pedidos", "id"), 88)) : Caso.Inexistente<MaiorValorEsperado>("banco falso sem partições"),
-            MaeDeHeranca = completo ? Caso.Presente(new MaiorValorEsperado(Coluna("pessoa", "id"), 12)) : Caso.Inexistente<MaiorValorEsperado>("banco falso sem herança"),
+            Comum = new(Coluna("itens", "pedido"), 31) { Menor = 10 },
+            SemValor = new(Coluna("itens", "numero"), null) { Menor = null },
+            SoNegativos = new(Coluna("itens", "loja"), -4) { Menor = -9 },
+            Particionada = completo ? Caso.Presente(new MaiorValorEsperado(Coluna("pedidos", "id"), 88) { Menor = 3 }) : Caso.Inexistente<MaiorValorEsperado>("banco falso sem partições"),
+            MaeDeHeranca = completo ? Caso.Presente(new MaiorValorEsperado(Coluna("pessoa", "id"), 12) { Menor = 12 }) : Caso.Inexistente<MaiorValorEsperado>("banco falso sem herança"),
             ColunaDeTexto = Coluna("tipos", "texto"),
         },
+        UltimosValores = completo
+            ? Caso.Presente(new UltimosValoresEsperados
+            {
+                Chamada = new(Nome("seq_avulsa"), ValorDaSequence),
+                Recomecada = new(Nome("seq_numero"), 40),
+                SemPermissao = Nome("contadores_sempre_seq"),
+                Tabela = Nome("itens"),
+            })
+            : Caso.Inexistente<UltimosValoresEsperados>("banco falso sem permissões"),
+        Ajustes = Caso.Presente(new AjustesEsperados
+        {
+            Ascendente = EstadoDaFinalizacaoFalsa.Ascendente,
+            Descendente = EstadoDaFinalizacaoFalsa.Descendente,
+            Recomecada = EstadoDaFinalizacaoFalsa.Recomecada,
+            SemPermissao = EstadoDaFinalizacaoFalsa.SemPermissao,
+            SoAtualiza = EstadoDaFinalizacaoFalsa.SoAtualiza,
+        }),
+        ObjetosGrandes = Caso.Presente(new ObjetosGrandesEsperados { Quantos = 20, MaximoPorLote = EstadoDaFinalizacaoFalsa.PorLote, LimpaEstatistica = completo }),
+        Visoes = Caso.Presente(new VisoesEsperadas
+        {
+            Base = EstadoDaFinalizacaoFalsa.Base,
+            Topo = EstadoDaFinalizacaoFalsa.Topo,
+            ComFalha = EstadoDaFinalizacaoFalsa.ComFalha,
+            Alheia = EstadoDaFinalizacaoFalsa.Alheia,
+            Remota = EstadoDaFinalizacaoFalsa.Remota,
+            Sentinela = EstadoDaFinalizacaoFalsa.SentinelaDaVisao,
+            Marcador = EstadoDaFinalizacaoFalsa.MarcadorDaVisao,
+        }),
+        Estatisticas = Caso.Presente(new EstatisticasEsperadas
+        {
+            Comum = EstadoDaFinalizacaoFalsa.EstComum,
+            ColunaDesligada = new ReferenciaColuna(EstadoDaFinalizacaoFalsa.EstComum, "desligada"),
+            EstendidaDesligada = EstadoDaFinalizacaoFalsa.EstEstendida,
+            IndiceDesligado = EstadoDaFinalizacaoFalsa.EstIndice,
+            Vazia = EstadoDaFinalizacaoFalsa.EstVazia,
+            EstendidaDaVazia = EstadoDaFinalizacaoFalsa.EstVaziaColunas,
+            EstendidaComExpressao = EstadoDaFinalizacaoFalsa.EstVaziaExpressao,
+            Particionada = EstadoDaFinalizacaoFalsa.EstParticionada,
+            ParticaoVazia = EstadoDaFinalizacaoFalsa.EstParteVazia,
+            ExMae = EstadoDaFinalizacaoFalsa.EstExMae,
+            SoHerdada = EstadoDaFinalizacaoFalsa.EstSoHerdada,
+            SemEstatistica = EstadoDaFinalizacaoFalsa.EstNunca,
+            Visao = EstadoDaFinalizacaoFalsa.Base,
+            Alheia = EstadoDaFinalizacaoFalsa.EstAlheia,
+            Remota = EstadoDaFinalizacaoFalsa.EstMae,
+            Sentinela = EstadoDaFinalizacaoFalsa.SentinelaDaEstatistica,
+            Marcador = EstadoDaFinalizacaoFalsa.MarcadorDaEstatistica,
+            Residual = EstadoDaFinalizacaoFalsa.Residual,
+        }),
         Linhas = new()
         {
             ComLinha = Nome("itens"),
@@ -761,6 +953,18 @@ internal static class BancoFalso
     /// <summary>Os valores da coluna comum do maior valor (<c>loja.itens.pedido</c>).</summary>
     internal static readonly long[] ValoresDaComum = [10, 31];
 
+    // Um número que só está no valor atual de uma sequence.
+    internal const long ValorDaSequence = 739_051_826_473_905_182;
+
+    // Os valores de cada coluna do maior valor, fora o maior.
+    internal static long[] OutrosValores(ReferenciaColuna coluna) => (coluna.Tabela.Nome, coluna.Coluna) switch
+    {
+        ("itens", "pedido") => [10],
+        ("itens", "loja") => [-9],
+        ("pedidos", "id") => [3],
+        _ => [],
+    };
+
     /// <summary>As colunas da tabela canônica do falso (<c>loja.tipos</c>).</summary>
     internal static readonly ColunaCanonica[] ColunasCanonicas =
     [
@@ -788,6 +992,11 @@ internal static class BancoFalso
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DadosDoBancoFalso> _dados = new(StringComparer.Ordinal);
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, EstadoDaFinalizacaoFalsa> _finalizacoes = new(StringComparer.Ordinal);
+
+    /// <summary>As sequences de um banco falso que a finalização ajusta, divididas como o estado do banco.</summary>
+    internal static EstadoDaFinalizacaoFalsa Finalizacao(string banco) => _finalizacoes.GetOrAdd(banco, _ => new EstadoDaFinalizacaoFalsa());
+
     /// <summary>Os dados de um banco falso que mudam durante o teste, divididos como o estado do banco.</summary>
     internal static DadosDoBancoFalso Dados(string banco) => _dados.GetOrAdd(banco, _ => new DadosDoBancoFalso());
 
@@ -803,6 +1012,7 @@ internal static class BancoFalso
         _bancos.TryRemove(banco, out _);
         _diarios.TryRemove(banco, out _);
         _dados.TryRemove(banco, out _);
+        _finalizacoes.TryRemove(banco, out _);
     }
 
     /// <summary>A existência de linhas do destino falso, como a cópia lê, com os defeitos.</summary>
@@ -934,12 +1144,30 @@ internal static class BancoFalso
                 Checks = [.. tabela.RestricoesCheck.Select(CheckInventariado.De)],
                 Exclusoes = [.. tabela.RestricoesExclusao.Select(ExclusaoInventariada.De)],
                 Triggers = [.. tabela.Triggers.Select(TriggerInventariada.De)],
+                EstatisticasEstendidas = tabela.EstatisticasEstendidas?.Select(EstendidaInventariada.De).ToArray(),
+                IndicesDeExpressao = tabela.IndicesDeExpressao?.Select(IndiceDeExpressaoInventariado.De).ToArray(),
             }),
         ],
-        [.. Sequences(completo).Where(sequence => sequence.Nome.Esquema != "incognito").Select(sequence => new SequenceEsperada(sequence.Nome, sequence.Colunas))],
+        [
+            .. Sequences(completo).Where(sequence => sequence.Nome.Esquema != "incognito").Select(sequence => new SequenceEsperada(sequence.Nome, sequence.Colunas)
+            {
+                Incremento = sequence.Incremento,
+                Minimo = sequence.Minimo,
+                Maximo = sequence.Maximo,
+                Inicio = sequence.Inicio,
+                Ciclica = sequence.Ciclica,
+            }),
+        ],
         [
             .. Residuais(completo).Select(residual =>
-                new ResidualInventariado(residual.Nome, residual.Tipo, residual.DependenciasIncompletas, residual.Populada) { DependeDe = residual.DependeDe }),
+                new ResidualInventariado(residual.Nome, residual.Tipo, residual.DependenciasIncompletas, residual.Populada)
+                {
+                    DependeDe = residual.DependeDe,
+                    LeTabelaEstrangeira = residual.LeTabelaEstrangeira,
+                    ColunasComEstatisticasDesligadas = residual.ColunasComEstatisticasDesligadas,
+                    EstatisticasEstendidas = residual.EstatisticasEstendidas?.Select(EstendidaInventariada.De).ToArray(),
+                    IndicesDeExpressao = residual.IndicesDeExpressao?.Select(IndiceDeExpressaoInventariado.De).ToArray(),
+                }),
         ],
         Reservado(completo))
     { TriggersDeEvento = completo ? TriggersDeEvento : [] };
@@ -964,6 +1192,7 @@ internal static class BancoFalso
         Faixa = FaixaEsperada.De(coluna.Faixa),
         ReferenciasDaGeracao = ReferenciasEsperadas.De(coluna.ReferenciasDaGeracao),
         RestritaPeloTipo = coluna.RestritaPeloTipo,
+        EstatisticasDesligadas = coluna.EstatisticasDesligadas,
     };
 
     private static TabelaEsquema Tabela(string nome, params ColunaEsquema[] colunas) => new() { Nome = Nome(nome), Colunas = colunas };
@@ -990,6 +1219,7 @@ internal static class BancoFalso
         IgnoraEspacoFinalPeloTipo = false,
         Comprimento = Limite(null, UnidadeComprimento.PontosDeCodigo),
         RestritaPeloTipo = false,
+        EstatisticasDesligadas = false,
     };
 
     private static ColunaEsquema Inteiro(string nome, bool anulavel = true) => new()
@@ -1001,10 +1231,11 @@ internal static class BancoFalso
         Anulavel = anulavel,
         Faixa = new FaixaInteira { Minimo = long.MinValue, Maximo = long.MaxValue },
         RestritaPeloTipo = false,
+        EstatisticasDesligadas = false,
     };
 
     private static ColunaEsquema Comum(string nome, string tipoNativo, SituacaoTipo situacao) =>
-        new() { Nome = nome, TipoNativo = tipoNativo, Situacao = situacao, Anulavel = true, RestritaPeloTipo = false };
+        new() { Nome = nome, TipoNativo = tipoNativo, Situacao = situacao, Anulavel = true, RestritaPeloTipo = false, EstatisticasDesligadas = false };
 }
 
 /// <summary>O dialeto falso: lê o banco em memória e aplica o defeito pedido e a perturbação, se há.</summary>
@@ -1094,6 +1325,30 @@ internal sealed class DadosFalsos(Defeito defeito, DadosDoBancoFalso dados) : Le
 
         return Task.FromResult(defeito == Defeito.MaiorValorSempreNulo ? null : BancoFalso.MaiorValor(coluna, defeito));
     }
+
+    protected override Task<IReadOnlyDictionary<NomeObjeto, UltimoValor>> LerUltimosValoresAsyncCore(IReadOnlyList<NomeObjeto> sequences, CancellationToken cancelamento)
+    {
+        var lidos = new Dictionary<NomeObjeto, UltimoValor>();
+        foreach (var sequence in sequences)
+        {
+            UltimoValor? valor = sequence.Nome switch
+            {
+                "seq_avulsa" => new() { Valor = BancoFalso.ValorDaSequence, Chamada = defeito != Defeito.UltimoValorSemChamada },
+                "seq_numero" => new() { Valor = 40, Chamada = false },
+                "contadores_sempre_seq" when defeito == Defeito.UltimoValorIlegivelComoZero => new() { Valor = 0, Chamada = false },
+                _ => null,
+            };
+            if (valor is null)
+            {
+                var lido = defeito == Defeito.UltimoValorNaFalha ? $" Lido antes: {BancoFalso.ValorDaSequence}." : "";
+                return Task.FromException<IReadOnlyDictionary<NomeObjeto, UltimoValor>>(new DialetoRecusouException("INC3399", "A sequence não se lê." + lido));
+            }
+
+            lidos.Add(sequence, valor);
+        }
+
+        return Task.FromResult<IReadOnlyDictionary<NomeObjeto, UltimoValor>>(lidos);
+    }
 }
 
 // O destino da suíte tem o mesmo esquema da origem, lido pelo dono; o comentário e o bloqueio ficam no estado do banco,
@@ -1102,6 +1357,7 @@ internal sealed class DestinoFalso(string banco, LeitorEsquema? leitor, bool com
 {
     private readonly BloqueioFalso _bloqueio = new(BancoFalso.Estado(banco), defeito);
     private DiarioFalso? _diario;
+    private FinalizacaoFalsa? _finalizacao;
 
     public override LeitorEsquema Esquema { get; } = leitor ?? new LeitorDoDiarioFalso(BancoFalso.Diario(banco));
 
@@ -1113,11 +1369,13 @@ internal sealed class DestinoFalso(string banco, LeitorEsquema? leitor, bool com
 
     public override MarcadorDestino Marcador { get; } = new MarcadorFalso(BancoFalso.Estado(banco), defeito);
 
-    public override LeitorDadosDestino Dados { get; } = new DadosDestinoFalsos(defeito);
+    public override LeitorDadosDestino Dados { get; } = new DadosDestinoFalsos(banco, defeito);
 
     public override DiarioExecucao Diario => _diario ??= new DiarioFalso(BancoFalso.Diario(banco), _bloqueio, defeito);
 
     public override GravadorEmLote Gravador => _gravador;
+
+    public override FinalizacaoDestino Finalizacao => _finalizacao ??= new FinalizacaoFalsa(_bloqueio, BancoFalso.Finalizacao(banco), completo, defeito);
 
     private readonly SessoesFalsas _sessoes = new(defeito);
     private readonly GravadorFalso _gravador = new(BancoFalso.Dados(banco), defeito);
@@ -1218,12 +1476,23 @@ internal sealed class LeitorFalso(bool completo, Defeito defeito, Func<EsquemaBa
             Defeito.PodeLerComColunaSemLeitura => Canonicos((nameof(PermissoesTabela.PodeLer), true)),
             Defeito.ColunaSemLeituraInexistente => Canonicos((nameof(PermissoesTabela.ColunasSemLeitura), (string[])["valor", "fantasma"])),
             Defeito.ColunasSemLeituraForaDeOrdem => Canonicos((nameof(PermissoesTabela.ColunasSemLeitura), (string[])["dia", "valor"])),
+            Defeito.PodeAtualizarEstatisticasTrocado => Canonicos((nameof(PermissoesTabela.PodeAtualizarEstatisticas), true)),
             _ => null,
         };
+
+        // O residual com outra resposta sobre as estatísticas.
+        AcessoLido ComEstatisticas(NomeObjeto nome, bool? resposta) => BancoFalso.Clonar(acesso, (nameof(AcessoLido.Residuais), acesso.Residuais
+            .Select(permissoes => permissoes.Nome.Equals(nome) ? BancoFalso.Clonar(permissoes, (nameof(PermissoesResidual.PodeAtualizarEstatisticas), resposta)) : permissoes)
+            .ToArray()));
         return defeito switch
         {
             _ when trocada is not null => BancoFalso.Clonar(acesso, (nameof(AcessoLido.Tabelas), acesso.Tabelas.Select(permissoes => permissoes.Tabela.Equals(trocada.Tabela) ? trocada : permissoes).ToArray())),
             Defeito.PermissaoDeTabelaInexistente => BancoFalso.Clonar(acesso, (nameof(AcessoLido.Tabelas), acesso.Tabelas.Append(new PermissoesTabela { Tabela = BancoFalso.Nome("fantasma") }).ToArray())),
+            Defeito.EstatisticasDaVisaoTrocadas => ComEstatisticas(BancoFalso.Nome("mv_base"), true),
+            Defeito.EstatisticasEmObjetosGrandes => ComEstatisticas(new NomeObjeto("pg_catalog", "pg_largeobject"), false),
+            Defeito.PodeLerUltimoValorTrocado => BancoFalso.Clonar(acesso, (nameof(AcessoLido.Sequences), acesso.Sequences
+                .Select(permissoes => permissoes.Nome.Equals(BancoFalso.Nome("seq_avulsa")) ? BancoFalso.Clonar(permissoes, (nameof(PermissoesSequence.PodeLerUltimoValor), false)) : permissoes)
+                .ToArray())),
             Defeito.PermissaoDeTabelaRepetida => BancoFalso.Clonar(acesso, (nameof(AcessoLido.Tabelas), acesso.Tabelas.Append(Canonicos()).ToArray())),
             _ => acesso,
         };
@@ -1335,6 +1604,33 @@ internal sealed class LeitorFalso(bool completo, Defeito defeito, Func<EsquemaBa
                 break;
             case Defeito.SequenceOmitida:
                 sequences.RemoveAll(sequence => sequence.Nome.Equals(BancoFalso.Nome("seq_avulsa")));
+                break;
+            case Defeito.SequenceComIncrementoTrocado:
+                TrocarSequence(sequences, "seq_avulsa", s => BancoFalso.Clonar(s, (nameof(SequenceEsquema.Incremento), 5L)));
+                break;
+            case Defeito.SequenceComMaximoTrocado:
+                TrocarSequence(sequences, "contadores_sempre_seq", s => BancoFalso.Clonar(s, (nameof(SequenceEsquema.Maximo), (long)int.MaxValue)));
+                break;
+            case Defeito.SequenceComFaixaInvertida:
+                TrocarSequence(sequences, "seq_avulsa", s => BancoFalso.Clonar(s, (nameof(SequenceEsquema.Minimo), s.Maximo), (nameof(SequenceEsquema.Maximo), s.Minimo)));
+                break;
+            case Defeito.SequenceComInicioForaDaFaixa:
+                TrocarSequence(sequences, "seq_avulsa", s => BancoFalso.Clonar(s, (nameof(SequenceEsquema.Inicio), s.Maximo + 1)));
+                break;
+            case Defeito.EstatisticasDaColunaTrocadas:
+                TrocarColuna(tabelas, "canonicos", "fixo", (nameof(ColunaEsquema.EstatisticasDesligadas), false));
+                break;
+            case Defeito.EstendidaRepetida:
+                Trocar(tabelas, "indexada", tabela => BancoFalso.Clonar(tabela, (nameof(TabelaEsquema.EstatisticasEstendidas), tabela.EstatisticasEstendidas!.Append(tabela.EstatisticasEstendidas![1]).ToArray())));
+                break;
+            case Defeito.EstendidasNaoInformadas:
+                Trocar(tabelas, "endereco", (nameof(TabelaEsquema.EstatisticasEstendidas), null));
+                break;
+            case Defeito.IndiceDeExpressaoRepetido:
+                Trocar(tabelas, "indexada", tabela => BancoFalso.Clonar(tabela, (nameof(TabelaEsquema.IndicesDeExpressao), tabela.IndicesDeExpressao!.Append(tabela.IndicesDeExpressao![1]).ToArray())));
+                break;
+            case Defeito.IndicesDeExpressaoNaoInformados:
+                Trocar(tabelas, "endereco", (nameof(TabelaEsquema.IndicesDeExpressao), null));
                 break;
             case Defeito.OutroPaiForaDoEsquema:
                 Trocar(tabelas, "ficha", (nameof(TabelaEsquema.OutrosPais), new[] { BancoFalso.Nome("endereco_antigo") }));
@@ -1491,6 +1787,32 @@ internal sealed class LeitorFalso(bool completo, Defeito defeito, Func<EsquemaBa
             case Defeito.ObjetosGrandesComMarcas:
                 residuais[residuais.FindIndex(residual => residual.Tipo == TipoObjetoResidual.ObjetosGrandes)] =
                     BancoFalso.Clonar(residuais.Single(residual => residual.Tipo == TipoObjetoResidual.ObjetosGrandes), (nameof(ObjetoResidual.Populada), true));
+                break;
+            case Defeito.LeTabelaEstrangeiraTrocado:
+                TrocarResidual(residuais, "mv_base", r => BancoFalso.Clonar(r, (nameof(ObjetoResidual.LeTabelaEstrangeira), false)));
+                break;
+            case Defeito.ObjetosGrandesComTabelaEstrangeira:
+                residuais[residuais.FindIndex(residual => residual.Tipo == TipoObjetoResidual.ObjetosGrandes)] =
+                    BancoFalso.Clonar(residuais.Single(residual => residual.Tipo == TipoObjetoResidual.ObjetosGrandes), (nameof(ObjetoResidual.LeTabelaEstrangeira), false));
+                break;
+            case Defeito.ColunasDaVisaoSemEstatisticasTrocadas:
+                TrocarResidual(residuais, "resumo_vendas", r => BancoFalso.Clonar(r, (nameof(ObjetoResidual.ColunasComEstatisticasDesligadas), (string[])["total"])));
+                break;
+            case Defeito.ColunasDaVisaoSemEstatisticasForaDeOrdem:
+                TrocarResidual(residuais, "resumo_vendas", r => BancoFalso.Clonar(r, (nameof(ObjetoResidual.ColunasComEstatisticasDesligadas), r.ColunasComEstatisticasDesligadas!.Reverse().ToArray())));
+                break;
+            case Defeito.EstendidaDaVisaoRepetida:
+                TrocarResidual(residuais, "resumo_vendas", r => BancoFalso.Clonar(r, (nameof(ObjetoResidual.EstatisticasEstendidas), r.EstatisticasEstendidas!.Append(r.EstatisticasEstendidas![1]).ToArray())));
+                break;
+            case Defeito.EstendidasDaVisaoNaoInformadas:
+                TrocarResidual(residuais, "mv_clientes", r => BancoFalso.Clonar(r, (nameof(ObjetoResidual.EstatisticasEstendidas), null)));
+                break;
+            case Defeito.IndiceDeExpressaoDaVisaoTrocado:
+                TrocarResidual(residuais, "resumo_vendas", r => BancoFalso.Clonar(r, (nameof(ObjetoResidual.IndicesDeExpressao), r.IndicesDeExpressao!.Select(indice => new IndiceDeExpressao { Nome = indice.Nome, Desligada = false }).ToArray())));
+                break;
+            case Defeito.ObjetosGrandesComEstatisticas:
+                residuais[residuais.FindIndex(residual => residual.Tipo == TipoObjetoResidual.ObjetosGrandes)] =
+                    BancoFalso.Clonar(residuais.Single(residual => residual.Tipo == TipoObjetoResidual.ObjetosGrandes), (nameof(ObjetoResidual.ColunasComEstatisticasDesligadas), Array.Empty<string>()));
                 break;
             case Defeito.DependenciaCircular:
                 TrocarResidual(residuais, "mv_base", r => BancoFalso.Clonar(r, (nameof(ObjetoResidual.DependeDe), new[] { BancoFalso.Nome("resumo_vendas") })));
@@ -1810,8 +2132,20 @@ internal sealed class ConcessaoFalsa(EstadoDoBancoFalso estado, Defeito defeito,
     }
 }
 
-internal sealed class DadosDestinoFalsos(Defeito defeito) : LeitorDadosDestino
+internal sealed class DadosDestinoFalsos(string banco, Defeito defeito) : LeitorDadosDestino
 {
+    public override Task<bool?> TemEstatisticasAsync(NomeObjeto tabela, CancellationToken cancelamento)
+    {
+        try
+        {
+            return Task.FromResult(BancoFalso.Finalizacao(banco).TemEstatisticas(tabela, defeito));
+        }
+        catch (DialetoRecusouException recusa)
+        {
+            return Task.FromException<bool?>(recusa);
+        }
+    }
+
     public override Task<bool> TemLinhasAsync(NomeObjeto tabela, CancellationToken cancelamento)
     {
         try
@@ -1907,6 +2241,67 @@ internal sealed class FixtureFalsa(bool completo, Defeito defeito, Func<EsquemaB
         var dados = BancoFalso.Dados(par.BancoDestino);
         dados.Travar([tabela], 1);
         return Task.FromResult<IAsyncDisposable>(new AoDescartar(() => dados.Travar([tabela], -1)));
+    }
+
+    public override async ValueTask<BancoDaFinalizacao> CriarBancoDaFinalizacaoAsync(CancellationToken cancelamento)
+    {
+        var banco = "finalizacao-" + Guid.NewGuid().ToString("N");
+        var destino = await _provedor.ConectarDestinoAsync(new SegredoConexao(banco), cancelamento);
+        return new BancoDaFinalizacao(destino, banco, () =>
+        {
+            BancoFalso.Esquecer(banco);
+            return ValueTask.CompletedTask;
+        });
+    }
+
+    public override Task<(long Valor, bool Chamada)> LerSequenceAsync(BancoDaFinalizacao banco, NomeObjeto sequence, CancellationToken cancelamento) =>
+        Task.FromResult(BancoFalso.Finalizacao(banco.Banco).Ler(sequence));
+
+    public override Task<IReadOnlyList<long>> CriarObjetosGrandesAsync(BancoDaFinalizacao banco, int quantos, bool alheios, CancellationToken cancelamento) =>
+        Task.FromResult(BancoFalso.Finalizacao(banco.Banco).CriarObjetosGrandes(quantos, alheios));
+
+    public override Task<int> ContarObjetosGrandesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento) =>
+        Task.FromResult(BancoFalso.Finalizacao(banco.Banco).ContarObjetosGrandes());
+
+    public override Task<IReadOnlyList<string>?> LerVisaoAsync(BancoDaFinalizacao banco, NomeObjeto visao, CancellationToken cancelamento) =>
+        Task.FromResult<IReadOnlyList<string>?>(BancoFalso.Finalizacao(banco.Banco).LerVisao(visao)?.Select(SemSentinelas).ToList());
+
+    private string SemSentinelas(string texto) => defeito != Defeito.SentinelaAusenteAntes
+        ? texto
+        : texto.Replace(EstadoDaFinalizacaoFalsa.SentinelaDaEstatistica, "", StringComparison.Ordinal)
+            .Replace(EstadoDaFinalizacaoFalsa.Residual, "", StringComparison.Ordinal)
+            .Replace(EstadoDaFinalizacaoFalsa.SentinelaDaVisao, "", StringComparison.Ordinal);
+
+    public override Task TrocarFonteDasVisoesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento)
+    {
+        BancoFalso.Finalizacao(banco.Banco).TrocarFonte();
+        return Task.CompletedTask;
+    }
+
+    // Com o defeito, a fixture lê sem os sentinelas: a pré-condição "presente antes" dos fatos é que tem de acusar.
+    public override Task<string> LerEstatisticasAsync(BancoDaFinalizacao banco, NomeObjeto tabela, CancellationToken cancelamento) =>
+        Task.FromResult(SemSentinelas(BancoFalso.Finalizacao(banco.Banco).LerEstatisticas(tabela)));
+
+    public override Task<string?> LerDefinicaoDaEstendidaAsync(BancoDaFinalizacao banco, NomeObjeto estatistica, CancellationToken cancelamento) =>
+        Task.FromResult(BancoFalso.Finalizacao(banco.Banco).LerDefinicao(estatistica));
+
+    public override Task<IAsyncDisposable> SegurarAsync(BancoDaFinalizacao banco, NomeObjeto objeto, CancellationToken cancelamento)
+    {
+        var estado = BancoFalso.Finalizacao(banco.Banco);
+        estado.Segurar(objeto, true);
+        return Task.FromResult<IAsyncDisposable>(new AoDescartar(() => estado.Segurar(objeto, false)));
+    }
+
+    public override Task DerrubarBloqueioAsync(BancoDaFinalizacao banco, CancellationToken cancelamento)
+    {
+        BancoFalso.Estado(banco.Banco).Soltar();
+        return Task.CompletedTask;
+    }
+
+    public override Task TrocarLinhasDasEstatisticasAsync(BancoDaFinalizacao banco, CancellationToken cancelamento)
+    {
+        BancoFalso.Finalizacao(banco.Banco).TrocarLinhasDasEstatisticas();
+        return Task.CompletedTask;
     }
 
     public override Task<int> ContarConexoesDeGravacaoAsync(ParDeBancos par, CancellationToken cancelamento) =>

@@ -213,9 +213,10 @@ public sealed class ContratoDeDialetoTestes
         {
             PodeLer: null, ColunasSemLeitura: [], PodeInserir: null, PodeGravarIdentidade: null, PodeEsvaziar: null, PodeReferenciar: null,
             PodeAlterarRestricoes: null, PodeDesligarTriggers: null, LeituraFiltradaPorLinha: null, EscritaRestritaPorLinha: null,
+            PodeAtualizarEstatisticas: null,
         });
-        Assert.Null(new PermissoesResidual { Nome = nome, Tipo = TipoObjetoResidual.ObjetosGrandes }.PodeLimpar);
-        Assert.Null(new PermissoesSequence { Nome = nome }.PodeAjustar);
+        Assert.True(new PermissoesResidual { Nome = nome, Tipo = TipoObjetoResidual.ObjetosGrandes } is { PodeLimpar: null, PodeAtualizarEstatisticas: null });
+        Assert.True(new PermissoesSequence { Nome = nome } is { PodeAjustar: null, PodeLerUltimoValor: null });
         Assert.True(new TransporteConexao { Local = false } is { Cifrado: null, ServidorVerificado: null });
         Assert.True(new EsquemaBanco { Tabelas = [] } is { Acesso: null });
         Assert.Null(new IdentidadeLida { Banco = "b", Servidor = "", Linhagem = new Dictionary<string, string>() }.Transporte);
@@ -233,6 +234,111 @@ public sealed class ContratoDeDialetoTestes
         Assert.Equal("Nome", Assert.Throws<ArgumentNullException>(() => new PermissoesResidual { Nome = null!, Tipo = TipoObjetoResidual.ObjetosGrandes }).ParamName);
         Assert.Equal("Tipo", Assert.Throws<ArgumentOutOfRangeException>(() => new PermissoesResidual { Nome = nome, Tipo = (TipoObjetoResidual)99 }).ParamName);
         Assert.Equal("Nome", Assert.Throws<ArgumentNullException>(() => new PermissoesSequence { Nome = null! }).ParamName);
+    }
+
+    [Fact]
+    public void A_sequence_recusa_incremento_zero_e_copia_as_listas()
+    {
+        var nome = new NomeObjeto("loja", "seq");
+        var colunas = new List<ReferenciaColuna> { new(nome, "id") };
+        var sequence = new SequenceEsquema { Nome = nome, Colunas = colunas, Incremento = -5, Minimo = -1000, Maximo = 500, Inicio = 400, Ciclica = true };
+        colunas.Clear();
+
+        Assert.Single(sequence.Colunas);
+        Assert.True(sequence is { Incremento: -5, Minimo: -1000, Maximo: 500, Inicio: 400, Ciclica: true });
+        Assert.Equal("Incremento", Assert.Throws<ArgumentOutOfRangeException>(() => new SequenceEsquema { Nome = nome, Incremento = 0 }).ParamName);
+        Assert.Null(new SequenceEsquema { Nome = nome, Incremento = null }.Incremento);
+    }
+
+    [Fact]
+    public void Os_campos_novos_nascem_nulos()
+    {
+        // O nulo diz "não informado", o pior caso: um dialeto que não conhece o campo nunca responde por ele.
+        var nome = new NomeObjeto("loja", "seq");
+
+        Assert.True(new SequenceEsquema { Nome = nome } is { Incremento: null, Minimo: null, Maximo: null, Inicio: null, Ciclica: null });
+        Assert.Null(new ColunaEsquema { Nome = "id", TipoNativo = "bigint", Situacao = SituacaoTipo.Suportado }.EstatisticasDesligadas);
+        Assert.True(new TabelaEsquema { Nome = nome, Colunas = [] } is { EstatisticasEstendidas: null, IndicesDeExpressao: null });
+        Assert.True(new EstatisticaEstendida { Nome = nome } is { Desligada: null, TemExpressao: null });
+        Assert.Null(new IndiceDeExpressao { Nome = "ix" }.Desligada);
+        Assert.True(new ObjetoResidual { Nome = nome, Tipo = TipoObjetoResidual.VisaoMaterializada } is
+        {
+            LeTabelaEstrangeira: null, ColunasComEstatisticasDesligadas: null, EstatisticasEstendidas: null, IndicesDeExpressao: null,
+        });
+    }
+
+    [Fact]
+    public void As_listas_de_estatistica_sao_copiadas_e_recusam_nulos_e_nome_vazio()
+    {
+        var nome = new NomeObjeto("loja", "itens");
+        var estendidas = new List<EstatisticaEstendida> { new() { Nome = new NomeObjeto("outro", "est"), Desligada = true, TemExpressao = false } };
+        var indices = new List<IndiceDeExpressao> { new() { Nome = "ix", Desligada = true } };
+        var tabela = new TabelaEsquema { Nome = nome, Colunas = [], EstatisticasEstendidas = estendidas, IndicesDeExpressao = indices };
+        estendidas.Clear();
+        indices.Clear();
+
+        Assert.True(Assert.Single(tabela.EstatisticasEstendidas!) is { Nome.Esquema: "outro", Desligada: true, TemExpressao: false });
+        Assert.True(Assert.Single(tabela.IndicesDeExpressao!) is { Nome: "ix", Desligada: true });
+        Assert.True(new TabelaEsquema { Nome = nome, Colunas = [], EstatisticasEstendidas = null, IndicesDeExpressao = null } is { EstatisticasEstendidas: null, IndicesDeExpressao: null });
+        Assert.Equal("EstatisticasEstendidas", Assert.Throws<ArgumentNullException>(() => new TabelaEsquema { Nome = nome, Colunas = [], EstatisticasEstendidas = [null!] }).ParamName);
+        Assert.Equal("IndicesDeExpressao", Assert.Throws<ArgumentNullException>(() => new TabelaEsquema { Nome = nome, Colunas = [], IndicesDeExpressao = [null!] }).ParamName);
+        Assert.Equal("Nome", Assert.Throws<ArgumentNullException>(() => new EstatisticaEstendida { Nome = null! }).ParamName);
+        Assert.Equal("Nome", Assert.Throws<ArgumentException>(() => new IndiceDeExpressao { Nome = "" }).ParamName);
+    }
+
+    [Fact]
+    public void As_listas_de_estatistica_da_materialized_view_sao_copiadas_e_recusam_nulos()
+    {
+        var nome = new NomeObjeto("loja", "mv");
+        const TipoObjetoResidual Tipo = TipoObjetoResidual.VisaoMaterializada;
+        var colunas = new List<string> { "a" };
+        var estendidas = new List<EstatisticaEstendida> { new() { Nome = new NomeObjeto("outro", "est") } };
+        var indices = new List<IndiceDeExpressao> { new() { Nome = "ix" } };
+        var visao = new ObjetoResidual { Nome = nome, Tipo = Tipo, ColunasComEstatisticasDesligadas = colunas, EstatisticasEstendidas = estendidas, IndicesDeExpressao = indices };
+        colunas.Clear();
+        estendidas.Clear();
+        indices.Clear();
+
+        Assert.Equal(["a"], visao.ColunasComEstatisticasDesligadas!);
+        Assert.Equal("est", Assert.Single(visao.EstatisticasEstendidas!).Nome.Nome);
+        Assert.Equal("ix", Assert.Single(visao.IndicesDeExpressao!).Nome);
+        Assert.Equal("ColunasComEstatisticasDesligadas", Assert.Throws<ArgumentNullException>(() => new ObjetoResidual { Nome = nome, Tipo = Tipo, ColunasComEstatisticasDesligadas = [null!] }).ParamName);
+        Assert.Equal("EstatisticasEstendidas", Assert.Throws<ArgumentNullException>(() => new ObjetoResidual { Nome = nome, Tipo = Tipo, EstatisticasEstendidas = [null!] }).ParamName);
+        Assert.Equal("IndicesDeExpressao", Assert.Throws<ArgumentNullException>(() => new ObjetoResidual { Nome = nome, Tipo = Tipo, IndicesDeExpressao = [null!] }).ParamName);
+    }
+
+    [Fact]
+    public async Task Os_ultimos_valores_recusam_a_lista_nula_ou_repetida_e_nunca_mostram_o_valor()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        var dados = new DadosContados();
+        var nome = new NomeObjeto("loja", "seq");
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => dados.LerUltimosValoresAsync(null!, cancelamento));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => dados.LerUltimosValoresAsync([nome, null!], cancelamento));
+        await Assert.ThrowsAsync<ArgumentException>(() => dados.LerUltimosValoresAsync([nome, new NomeObjeto("outro", "seq"), new NomeObjeto("loja", "seq")], cancelamento));
+        Assert.Empty(await dados.LerUltimosValoresAsync([], cancelamento));
+        Assert.Equal(0, dados.Leituras);
+
+        var lidos = await dados.LerUltimosValoresAsync([nome], cancelamento);
+        Assert.Equal(1, dados.Leituras);
+        var lido = Assert.Single(lidos);
+        Assert.Equal(739_051_826_473_905_182, lido.Value.Valor);
+        Assert.Equal("UltimoValor", lido.Value.ToString());
+        Assert.DoesNotContain("739", $"{lido} {lido.Value}", StringComparison.Ordinal);
+    }
+
+    private sealed class DadosContados : LeitorDadosOrigem
+    {
+        internal int Leituras { get; private set; }
+
+        public override Task<long?> LerMaiorValorAsync(ReferenciaColuna coluna, CancellationToken cancelamento) => throw new NotSupportedException();
+
+        protected override Task<IReadOnlyDictionary<NomeObjeto, UltimoValor>> LerUltimosValoresAsyncCore(IReadOnlyList<NomeObjeto> sequences, CancellationToken cancelamento)
+        {
+            Leituras++;
+            return Task.FromResult<IReadOnlyDictionary<NomeObjeto, UltimoValor>>(sequences.ToDictionary(nome => nome, _ => new UltimoValor { Valor = 739_051_826_473_905_182, Chamada = true }));
+        }
     }
 
     [Fact]

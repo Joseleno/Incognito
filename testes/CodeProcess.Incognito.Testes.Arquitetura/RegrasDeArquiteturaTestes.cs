@@ -78,7 +78,7 @@ public sealed class RegrasDeArquiteturaTestes
             @"\b\w+\.(indexprs|indpred|partexprs|tgqual|collicurules|daticurules)\s+IS\s+NOT\s+NULL\b",
             @"'information_schema'",
             @"new\(""pg_catalog"", ""pg_largeobject""\)",
-            @"\bpg_catalog\.current_setting\('(server_version_num|search_path|client_encoding|default_transaction_read_only|standard_conforming_strings|lo_compat_privileges|max_identifier_length|row_security|transaction_read_only|transaction_timeout)'\)",
+            @"\bpg_catalog\.current_setting\('(server_version_num|search_path|client_encoding|default_transaction_read_only|standard_conforming_strings|lo_compat_privileges|max_identifier_length|max_locks_per_transaction|row_security|transaction_read_only|transaction_timeout)'\)",
             @"\bpg_catalog\.current_setting\('lc_monetary'\)\s*=\s*'C'",
 
             // O texto do COPY (INC-038, decisão 101): os parâmetros só comparados com o valor que o dialeto impõe, nunca lidos.
@@ -94,6 +94,16 @@ public sealed class RegrasDeArquiteturaTestes
 
             // A sessão de leitura: a idade do xmin do próprio processo, nunca a consulta nem outra sessão (decisão 98).
             @"SELECT pg_catalog\.age\(a\.backend_xmin\)::pg_catalog\.int8\s+FROM pg_catalog\.pg_stat_activity a\s+WHERE a\.pid = pg_catalog\.pg_backend_pid\(\)",
+
+            // A existência de estatística no destino: se a view tem a linha da relação, nunca o conteúdo dela.
+            @"\bEXISTS \(SELECT FROM pg_catalog\.pg_stats s WHERE s\.schemaname = n\.nspname AND s\.tablename = [ci]\.relname\)",
+            @"\bEXISTS \(SELECT FROM pg_catalog\.pg_stats_ext e WHERE e\.schemaname = n\.nspname AND e\.tablename = c\.relname\)",
+
+            // A limpeza da estatística do armazenamento dos large objects, pelo dono do banco: limpa, nunca lê.
+            @"\bpg_catalog\.pg_clear_attribute_stats\('pg_catalog', 'pg_largeobject', c\.coluna, false\)",
+
+            // A limpeza das estatísticas: se a estendida tem comentário (a recriação o perderia), nunca o texto dele.
+            @"NOT EXISTS \(SELECT FROM pg_catalog\.pg_description d WHERE d\.classoid = 'pg_catalog\.pg_statistic_ext'::pg_catalog\.regclass AND d\.objoid = s\.oid\)",
         }.Select(padrao => new Regex(padrao, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))),
     ];
 
@@ -123,11 +133,17 @@ public sealed class RegrasDeArquiteturaTestes
         ["SequenceEsquema.Colunas"] = "nomes de coluna do catálogo",
         ["ObjetoResidual.Nome"] = "nome de catálogo",
         ["ObjetoResidual.DependeDe"] = "nomes de catálogo",
+        ["ObjetoResidual.ColunasComEstatisticasDesligadas"] = "nomes de coluna do catálogo",
         ["EsquemaBanco.TriggersDeEvento"] = "nomes de gatilho de evento do catálogo",
         ["ObjetoReservado.Nome"] = "nome de catálogo",
         ["PedidoLeitura.Travadas"] = "nomes de catálogo",
         ["PedidoLeituraTabela.Tabela"] = "nome de catálogo",
         ["PedidoLeituraTabela.Colunas"] = "nomes de coluna do catálogo",
+        ["PedidoExtremos.Tabela"] = "nome de catálogo",
+        ["EstatisticasAtualizadas.SemLinhas"] = "nomes de catálogo",
+        ["EstatisticasAtualizadas.ColunasNaoRefeitas"] = "nomes de coluna do catálogo",
+        ["EstatisticasAtualizadas.ObjetosNaoRefeitos"] = "nomes de catálogo",
+        ["ExtremoDeColuna.Coluna"] = "nome de coluna do catálogo",
         ["PedidoGravacao.Tabela"] = "nome de catálogo",
         ["PedidoGravacao.Colunas"] = "nomes de coluna do catálogo",
         ["EntradaDiario.Tabela"] = "nome de catálogo",
@@ -139,6 +155,8 @@ public sealed class RegrasDeArquiteturaTestes
         ["RestricaoCheck.Nome"] = "nome de restrição do catálogo",
         ["RestricaoExclusao.Nome"] = "nome de restrição do catálogo",
         ["TriggerEsquema.Nome"] = "nome de trigger do catálogo",
+        ["EstatisticaEstendida.Nome"] = "nome de catálogo",
+        ["IndiceDeExpressao.Nome"] = "nome de índice do catálogo",
         ["ReferenciasDaExpressao.Colunas"] = "nomes de coluna do catálogo",
         ["ColacaoEsquema.Nome"] = "nome de colação do catálogo, nunca o locale",
         ["ColacaoEsquema.Esquema"] = "nome de esquema do catálogo",
@@ -459,44 +477,167 @@ public sealed class RegrasDeArquiteturaTestes
     }
 
     [Fact]
-    public void O_dialeto_PostgreSql_so_le_linhas_de_tabela_do_usuario_pelo_maior_valor_e_pela_existencia()
+    public void O_dialeto_PostgreSql_so_le_relacao_do_usuario_pelos_extremos_pela_existencia_pelas_linhas_e_pelo_valor_da_sequence()
     {
         // As consultas do catálogo têm o FROM escrito; uma tabela do usuário só entra por um nome citado na hora (um FROM ou
         // JOIN interpolado, um COPY dela ou de um SELECT, um TABLE que não seja o de LOCK ou ALTER), e o agregado sobre ela,
-        // pelo max. Fora dos leitores de dados, nenhum dos dois; no da origem, só o
-        // maior valor, numa coluna e com retorno inteiro; no da sessão de leitura, o maior valor e as linhas pelo COPY da
-        // leitura das linhas (INC-038, decisão 101); no do destino, só a existência de linha, sem valor. A gravação só escreve:
-        // um COPY FROM STDIN, que não devolve linha.
+        // pelo max ou pelo min de uma coluna interpolada (o do catálogo tem a coluna escrita). Fora dos leitores de dados, nenhum dos dois; no da origem, só o maior valor, numa coluna e com
+        // retorno inteiro, a descrição das colunas dele, sem linha, e o valor atual de uma sequence; no da sessão de leitura, os extremos na faixa pedida, também inteiros,
+        // e as linhas pelo COPY da leitura das linhas (INC-038, decisão 101); no do destino, só a existência de linha, sem valor.
+        // A gravação só escreve: um COPY FROM STDIN, que não devolve linha. A finalização só lê a sequence que ajusta, no
+        // mesmo comando do setval, que devolve só se ajustou; o outro FROM dela é o do CREATE STATISTICS, que recria a estendida
+        // sem ler a tabela.
         const string Origem = "LeitorDadosOrigemPostgreSql.cs";
         const string Destino = "LeitorDadosDestinoPostgreSql.cs";
         const string Sessao = "LeituraPostgreSql.cs";
         const string Gravacao = "GravacaoPostgreSql.cs";
+        const string Finalizacao = "FinalizacaoPostgreSql.cs";
         const string MaiorValor = "$\"SELECT pg_catalog.max({citada})::pg_catalog.int8 FROM {tabela}\"";
+        const string ValorDaSequence = "$\"SELECT s.last_value, s.is_called FROM {citada} s\"";
+        const string NaFaixa = "({coluna})::pg_catalog.int8 FROM {tabela} WHERE {coluna} BETWEEN {de} AND {ate})\"";
         var deTabela = new Regex(
-            @"\b(FROM|JOIN)\s+(ONLY\s+)?\{|\bpg_catalog\.max\s*\(|\bCOPY\s*\(\s*SELECT\b|\bCOPY\s+(ONLY\s+)?\{|(?<!\b(LOCK|ALTER)\s+)\bTABLE\s+(ONLY\s+)?\{",
+            @"\b(FROM|JOIN)\s*\(?\s*(ONLY\s*\(?\s*)?\{|\bpg_catalog\.max\s*\(|\bpg_catalog\.min\s*\([^)]*\{|\bCOPY\s*\(\s*SELECT\b|\bCOPY\s+(ONLY\s+)?\{|(?<!\b(LOCK|ALTER)\s+)\bTABLE\s+(ONLY\s+)?\{",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
             TimeSpan.FromSeconds(1));
         var arquivos = Repositorio.Versionados("src/CodeProcess.Incognito.PostgreSql/*.cs");
         var fora = arquivos
             .Where(arquivo => !arquivo.EndsWith(Origem, StringComparison.Ordinal) && !arquivo.EndsWith(Destino, StringComparison.Ordinal) && !arquivo.EndsWith(Sessao, StringComparison.Ordinal)
-                && !arquivo.EndsWith(Gravacao, StringComparison.Ordinal))
+                && !arquivo.EndsWith(Gravacao, StringComparison.Ordinal) && !arquivo.EndsWith(Finalizacao, StringComparison.Ordinal))
             .SelectMany(arquivo => deTabela.Matches(File.ReadAllText(Path.Combine(Repositorio.Raiz(), arquivo))).Select(achado => $"{arquivo}: {achado.Value}"))
             .ToArray();
         var daOrigem = File.ReadAllText(Path.Combine(Repositorio.Raiz(), Assert.Single(arquivos, arquivo => arquivo.EndsWith(Origem, StringComparison.Ordinal))));
         var doDestino = File.ReadAllText(Path.Combine(Repositorio.Raiz(), Assert.Single(arquivos, arquivo => arquivo.EndsWith(Destino, StringComparison.Ordinal))));
         var daSessao = File.ReadAllText(Path.Combine(Repositorio.Raiz(), Assert.Single(arquivos, arquivo => arquivo.EndsWith(Sessao, StringComparison.Ordinal))));
         var daGravacao = File.ReadAllText(Path.Combine(Repositorio.Raiz(), Assert.Single(arquivos, arquivo => arquivo.EndsWith(Gravacao, StringComparison.Ordinal))));
+        var daFinalizacao = File.ReadAllText(Path.Combine(Repositorio.Raiz(), Assert.Single(arquivos, arquivo => arquivo.EndsWith(Finalizacao, StringComparison.Ordinal))));
 
         Assert.True(fora.Length == 0, $"Leitura de tabela do usuário fora dos leitores de dados: {string.Join("; ", fora)}.");
-        Assert.Equal(2, deTabela.Count(daOrigem));
+        Assert.Equal(4, deTabela.Count(daOrigem));
+        Assert.Contains("$\"SELECT {citadas} FROM {tabela} LIMIT 0\"", daOrigem, StringComparison.Ordinal);
         Assert.Contains(MaiorValor, daOrigem, StringComparison.Ordinal);
-        Assert.Equal(4, deTabela.Count(daSessao));
-        Assert.Contains(MaiorValor, daSessao, StringComparison.Ordinal);
+        Assert.Contains(ValorDaSequence, daOrigem, StringComparison.Ordinal);
+        Assert.Equal(6, deTabela.Count(daSessao));
+        Assert.Contains("$\"(SELECT pg_catalog.max" + NaFaixa, daSessao, StringComparison.Ordinal);
+        Assert.Contains("$\"(SELECT pg_catalog.min" + NaFaixa, daSessao, StringComparison.Ordinal);
         Assert.Contains("$\"COPY (SELECT {colunas} FROM {tabela}) TO STDOUT\"", daSessao, StringComparison.Ordinal);
         Assert.Equal(1, deTabela.Count(doDestino));
         Assert.Equal(1, deTabela.Count(daGravacao));
         Assert.Contains("$\"COPY {CitacaoPostgreSql.Citar(pedido.Tabela)} ({colunas}) FROM STDIN\"", daGravacao, StringComparison.Ordinal);
         Assert.Contains("$\"SELECT EXISTS (SELECT FROM {citada})\"", doDestino, StringComparison.Ordinal);
+        Assert.Equal(2, deTabela.Count(daFinalizacao));
+        Assert.Contains("$\"CREATE STATISTICS {citada} ({tipos}) ON {colunas} FROM {CitacaoPostgreSql.Citar(tabela)}\"", daFinalizacao, StringComparison.Ordinal);
+        Assert.Contains("$\"SELECT pg_catalog.setval($1::pg_catalog.regclass, $2, $3) IS NOT NULL FROM {citada} s, pg_catalog.pg_sequence q WHERE q.seqrelid = $1 AND ($4 OR ($2::pg_catalog.numeric + CASE WHEN $3 THEN q.seqincrement ELSE 0 END - s.last_value - CASE WHEN s.is_called THEN q.seqincrement ELSE 0 END) * q.seqincrement > 0)\"", daFinalizacao, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_finalizacao_PostgreSql_so_monta_os_comandos_aprovados_cada_um_uma_vez()
+    {
+        // O SQL que a finalização monta com interpolação é DDL ou manutenção sobre objeto do usuário: só as formas abaixo, com
+        // nomes citados e números do catálogo, nunca valor. Um comando novo (um VACUUM, um REFRESH CONCURRENTLY, um SELECT
+        // interpolado) reprova até entrar aqui de propósito.
+        var codigo = SemComentarios(File.ReadAllText(Path.Combine(Repositorio.Raiz(), Assert.Single(
+            Repositorio.Versionados("src/CodeProcess.Incognito.PostgreSql/*.cs"), arquivo => arquivo.EndsWith("FinalizacaoPostgreSql.cs", StringComparison.Ordinal)))));
+
+        Assert.Empty(ComandosForaDosAprovados(codigo));
+        Assert.All(_comandosDaFinalizacao, comando => Assert.Equal(1, CultureInvariantCount(codigo, comando)));
+        Assert.Contains("var forma = tabela && conexao.Versao >= 180000 ? \"ANALYZE ONLY\" : \"ANALYZE\";", codigo, StringComparison.Ordinal);
+
+        // A forma recebe valor uma vez só, na declaração acima.
+        Assert.All(_variaveisDosComandos, nome => Assert.Equal(1, Regex.Count(codigo, $@"\b{nome}\s*(?:\?\?|[-+*/])?=(?!=)", RegexOptions.None, TimeSpan.FromSeconds(1))));
+    }
+
+    [Theory]
+    [InlineData("$\"REFRESH MATERIALIZED VIEW CONCURRENTLY {citada}\"")]
+    [InlineData("$\"refresh materialized view concurrently {citada}\"")]
+    [InlineData("$\"VACUUM {citada}\"")]
+    [InlineData("@$\"VACUUM {citada}\"")]
+    [InlineData("$@\"VACUUM {citada}\"")]
+    [InlineData("$\"\"\"\nVACUUM {citada}\n\"\"\"")]
+    [InlineData("$\"SELECT {colunas} FROM {citada}\"")]
+    [InlineData("$\"DROP STATISTICS {citada} CASCADE\"")]
+    [InlineData("$\"DROP STATISTICS {citada}\"\n    + \" CASCADE\"")]
+    [InlineData("$\"{forma} VERBOSE {CitacaoPostgreSql.Citar(alvo)}\"")]
+    [InlineData("$\"{verbo} {citada}\"")]
+    [InlineData("$\"COMMENT ON STATISTICS {citada} IS '{texto}'\"")]
+    [InlineData("\"VACUUM \" + citada")]
+    [InlineData("\"REFRESH MATERIALIZED VIEW \" + (c ? \"CONCURRENTLY \" : \"\") + citada")]
+    [InlineData("string.Format(\"VACUUM {0}\", citada)")]
+    [InlineData("new StringBuilder(\"VACUUM \")")]
+    [InlineData("Comando.Replace(\"{{x}}\", citada)")]
+    public void A_lista_de_comandos_da_finalizacao_pega_o_que_nao_foi_aprovado(string comando) =>
+        Assert.NotEmpty(ComandosForaDosAprovados("var c = " + comando + ";"));
+
+    [Fact]
+    public void A_lista_de_comandos_da_finalizacao_deixa_as_mensagens_e_os_aprovados()
+    {
+        const string Permitidos = """
+            throw new IncognitoException(Codigo, $"{objeto} estava em uso por outra sessão, e a finalização não esperou.");
+            var a = TransacaoNoControle.Comando(conexao, $"DROP STATISTICS {citada}", transacao);
+            var b = AlvoDasEstatisticas.Replace("{{PodeAnalisar}}", PodeAnalisar, StringComparison.Ordinal);
+            var forma = tabela ? "ANALYZE ONLY" : "ANALYZE";
+            """;
+
+        Assert.Empty(ComandosForaDosAprovados(Permitidos));
+    }
+
+    [Fact]
+    public void O_dialeto_PostgreSql_nunca_usa_CONCURRENTLY_e_so_a_finalizacao_atualiza_visao()
+    {
+        // CONCURRENTLY deixa tuplas mortas com o dado anterior na view (7.2 item 15). Nos comentários e nas mensagens que
+        // explicam um DETACH ... CONCURRENTLY interrompido do usuário, a palavra pode aparecer; em qualquer outro lugar, nunca.
+        var arquivos = Repositorio.Versionados("src/CodeProcess.Incognito.PostgreSql/*.cs");
+        var concorrentes = arquivos
+            .SelectMany(arquivo => Concorrentes(SemComentarios(File.ReadAllText(Path.Combine(Repositorio.Raiz(), arquivo)))).Select(achado => $"{arquivo}: {achado}"))
+            .ToArray();
+        var refresh = arquivos
+            .Where(arquivo => Regex.IsMatch(
+                SemComentarios(File.ReadAllText(Path.Combine(Repositorio.Raiz(), arquivo))), @"\bREFRESH\s+MATERIALIZED\s+VIEW\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            .ToArray();
+
+        Assert.True(concorrentes.Length == 0, $"CONCURRENTLY no dialeto PostgreSQL: {string.Join("; ", concorrentes)}.");
+        Assert.Equal("FinalizacaoPostgreSql.cs", Path.GetFileName(Assert.Single(refresh)));
+    }
+
+    [Theory]
+    [InlineData("$\"REFRESH MATERIALIZED VIEW CONCURRENTLY {citada}\"")]
+    [InlineData("$\"refresh materialized view concurrently {citada}\"")]
+    [InlineData("\"REFRESH MATERIALIZED VIEW \" + (c ? \"CONCURRENTLY \" : \"\") + citada")]
+    [InlineData("$\"\"\"\nREFRESH MATERIALIZED VIEW\n  CONCURRENTLY {citada}\n\"\"\"")]
+    [InlineData("const string Concorrente = \"Concurrently\";")]
+    public void A_regra_do_CONCURRENTLY_pega_cada_forma(string codigo) => Assert.NotEmpty(Concorrentes(codigo));
+
+    [Fact]
+    public void A_regra_do_CONCURRENTLY_deixa_a_mensagem_do_DETACH() =>
+        Assert.Empty(Concorrentes("$\"A partição {nome} tem um DETACH ... CONCURRENTLY interrompido; termine-o\""));
+
+    // Cada CONCURRENTLY, em qualquer caixa, fora da mensagem do DETACH ... CONCURRENTLY interrompido.
+    private static string[] Concorrentes(string codigo) =>
+    [
+        .. Regex.Matches(codigo, @"(?<!DETACH \.\.\. )\bCONCURRENTLY\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+            .Select(achado => codigo[Math.Max(0, achado.Index - 40)..Math.Min(codigo.Length, achado.Index + achado.Length + 20)]),
+    ];
+
+    [Fact]
+    public void As_formas_permitidas_da_finalizacao_so_aparecem_onde_sao_usadas()
+    {
+        // A existência de comentário e as limpezas de estatística só na finalização; a existência de estatística só na
+        // leitura do destino. Cada forma, no número exato de usos: uma cópia em outro arquivo ou consulta reprova.
+        (string Forma, string Arquivo, int Usos)[] formas =
+        [
+            ("pg_catalog.pg_description", "FinalizacaoPostgreSql.cs", 1),
+            ("pg_catalog.pg_clear_attribute_stats(", "FinalizacaoPostgreSql.cs", 2),
+            ("pg_catalog.pg_clear_relation_stats(", "FinalizacaoPostgreSql.cs", 1),
+            ("pg_catalog.pg_stats s", "LeitorDadosDestinoPostgreSql.cs", 2),
+            ("pg_catalog.pg_stats_ext e", "LeitorDadosDestinoPostgreSql.cs", 1),
+        ];
+        var codigos = Repositorio.Versionados("src/CodeProcess.Incognito.PostgreSql/*.cs")
+            .ToDictionary(arquivo => Path.GetFileName(arquivo), arquivo => SemComentarios(File.ReadAllText(Path.Combine(Repositorio.Raiz(), arquivo))), StringComparer.Ordinal);
+
+        Assert.All(formas, forma =>
+        {
+            var usos = codigos.Where(par => CultureInvariantCount(par.Value, forma.Forma) > 0).Select(par => (par.Key, CultureInvariantCount(par.Value, forma.Forma))).ToArray();
+            Assert.Equal([(forma.Arquivo, forma.Usos)], usos);
+        });
     }
 
     [Theory]
@@ -527,6 +668,11 @@ public sealed class RegrasDeArquiteturaTestes
     [InlineData("SELECT pg_catalog.current_setting('lc_monetary')")]
     [InlineData("SELECT c.relacl FROM pg_catalog.pg_class c")]
     [InlineData("SELECT pg_catalog.aclexplode(c.relacl) FROM pg_catalog.pg_class c")]
+    [InlineData("SELECT d.description FROM pg_catalog.pg_description d WHERE d.classoid = 'pg_catalog.pg_statistic_ext'::pg_catalog.regclass AND d.objoid = s.oid")]
+    [InlineData("NOT EXISTS (SELECT d.description FROM pg_catalog.pg_description d WHERE d.objoid = s.oid)")]
+    [InlineData("EXISTS (SELECT s.most_common_vals FROM pg_catalog.pg_stats s WHERE s.schemaname = n.nspname AND s.tablename = c.relname)")]
+    [InlineData("SELECT EXISTS (SELECT FROM pg_catalog.pg_stats s WHERE s.most_common_vals IS NOT NULL)")]
+    [InlineData("EXISTS (SELECT FROM pg_catalog.pg_stats_ext_exprs e WHERE e.schemaname = n.nspname AND e.tablename = c.relname)")]
     public void A_lista_de_texto_opaco_pega_cada_forma_proibida(string consulta) => Assert.NotEmpty(TextoOpaco("const string C = \"\"\"\n" + consulta + "\n\"\"\";"));
 
     [Fact]
@@ -541,6 +687,9 @@ public sealed class RegrasDeArquiteturaTestes
             private static readonly NomeObjeto _objetosGrandes = new("pg_catalog", "pg_largeobject");
             private const string L = "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_largeobject_metadata)";
             private const string M = "FROM (SELECT pg_catalog.shobj_description(d.oid, 'pg_database') AS texto) m";
+            private const string O = "SELECT pg_catalog.count(pg_catalog.pg_clear_attribute_stats('pg_catalog', 'pg_largeobject', c.coluna, false))";
+            private const string E = "EXISTS (SELECT FROM pg_catalog.pg_stats s WHERE s.schemaname = n.nspname AND s.tablename = c.relname) OR EXISTS (SELECT FROM pg_catalog.pg_stats_ext e WHERE e.schemaname = n.nspname AND e.tablename = c.relname)";
+            private const string D = "AND NOT EXISTS (SELECT FROM pg_catalog.pg_description d WHERE d.classoid = 'pg_catalog.pg_statistic_ext'::pg_catalog.regclass AND d.objoid = s.oid)";
             """;
 
         Assert.Empty(TextoOpaco(Permitidas));
@@ -693,6 +842,56 @@ public sealed class RegrasDeArquiteturaTestes
         return tipos
             .SelectMany(Desembrulhar)
             .Concat(tipo.GetNestedTypes(Todos).SelectMany(TiposDaAssinatura));
+    }
+
+    // As variáveis que entram nos comandos da finalização sem ser nome citado.
+    private static readonly string[] _variaveisDosComandos = ["forma"];
+
+    // Os comandos que a finalização monta com interpolação, exatos.
+    private static readonly string[] _comandosDaFinalizacao =
+    [
+        "$\"SELECT pg_catalog.setval($1::pg_catalog.regclass, $2, $3) IS NOT NULL FROM {citada} s, pg_catalog.pg_sequence q WHERE q.seqrelid = $1 AND ($4 OR ($2::pg_catalog.numeric + CASE WHEN $3 THEN q.seqincrement ELSE 0 END - s.last_value - CASE WHEN s.is_called THEN q.seqincrement ELSE 0 END) * q.seqincrement > 0)\"",
+        "$\"REFRESH MATERIALIZED VIEW {CitacaoPostgreSql.Citar(visao)} WITH {(comDados ? \"DATA\" : \"NO DATA\")}\"",
+        "$\"{forma} {CitacaoPostgreSql.Citar(alvo)}\"",
+        "$\"DROP STATISTICS {citada}\"",
+        "$\"CREATE STATISTICS {citada} ({tipos}) ON {colunas} FROM {CitacaoPostgreSql.Citar(tabela)}\"",
+        "$\"ALTER STATISTICS {citada} SET STATISTICS {numero.ToString(CultureInfo.InvariantCulture)}\"",
+    ];
+
+    // Os verbos de comando SQL, em qualquer caixa.
+    private const string VerbosSql = "SELECT|WITH|ANALYZE|VACUUM|REFRESH|DROP|CREATE|ALTER|LOCK|SET|RESET|INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|COMMENT|GRANT|REVOKE|REINDEX|CLUSTER|CALL|DO|DISCARD";
+
+    // Cada texto interpolado (também o verbatim e o cru) que começa como comando SQL, ou por um valor interpolado que não abre
+    // uma frase (a mensagem começa pelo nome e segue em minúsculas), e que não é, do começo ao fim, um dos aprovados: o resto
+    // da instrução, até o ponto e vírgula, não pode emendar nada nele. Também o comando em texto comum emendado por + e a
+    // montagem por string.Format, string.Concat, StringBuilder ou Replace (fora da troca aprovada da permissão de analisar).
+    private static string[] ComandosForaDosAprovados(string codigo)
+    {
+        var interpolados = Regex.Matches(
+                codigo,
+                @"(?:\$+@?|@\$+)""{1,3}\s*(?:(?:" + VerbosSql + @")\b|\{[^}]*\}(?-i:(?!\s+\p{Ll})))",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                TimeSpan.FromSeconds(1))
+            .Select(achado => codigo[achado.Index..(codigo.IndexOf(';', achado.Index) is var fim and >= 0 ? fim : codigo.Length)])
+            .Where(instrucao => !_comandosDaFinalizacao.Any(aprovado => instrucao.StartsWith(aprovado, StringComparison.Ordinal) && !instrucao[aprovado.Length..].TrimStart().StartsWith('+')));
+        var emendados = Regex.Matches(
+                codigo,
+                @"(?<![\$@""])""\s*(?:" + VerbosSql + @")\b[^""\n]*""\s*\+|\bstring\.(?:Format|Concat|Join)\s*\(\s*""\s*(?:" + VerbosSql + @")\b|\bStringBuilder\b|\.Replace\s*\((?!""\{\{PodeAnalisar\}\}"", PodeAnalisar, StringComparison\.Ordinal\))",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                TimeSpan.FromSeconds(1))
+            .Select(achado => achado.Value);
+        return [.. interpolados, .. emendados];
+    }
+
+    private static int CultureInvariantCount(string texto, string trecho)
+    {
+        var usos = 0;
+        for (var indice = texto.IndexOf(trecho, StringComparison.Ordinal); indice >= 0; indice = texto.IndexOf(trecho, indice + trecho.Length, StringComparison.Ordinal))
+        {
+            usos++;
+        }
+
+        return usos;
     }
 
     // O arquivo C# sem as linhas de comentário.

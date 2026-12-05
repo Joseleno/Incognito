@@ -8,7 +8,8 @@ namespace CodeProcess.Incognito.Testes.Conformidade;
 /// cada objeto residual, em ordem ordinal de esquema e nome (as tabelas, depois as sequences, depois os residuais), e os
 /// objetos do esquema reservado, na ordem do contrato. Numa tabela, a ordem dos ramos é fixa (decide a mensagem):
 /// estrutura, colunas (tipo base, situação, tipo canônico e a semântica), chave primária, os objetos da tabela (índices
-/// únicos, CHECKs, exclusões e triggers, cada lista também na ordem do contrato), chaves estrangeiras.
+/// únicos, CHECKs, exclusões, triggers, estatísticas estendidas e índices de expressão, cada lista também na ordem do
+/// contrato), chaves estrangeiras.
 /// </summary>
 internal static class ComparacaoDoInventario
 {
@@ -42,9 +43,7 @@ internal static class ComparacaoDoInventario
                 (_, []) => "sequence a mais",
                 (_, [_, _, ..] esperadas) => $"sequence declarada {esperadas.Length} vezes",
                 ([_, _, ..] lidas, _) => $"sequence lida {lidas.Length} vezes",
-                ([var sequence], [var esperada]) => MesmosItens(sequence.Colunas, esperada.Colunas)
-                    ? null
-                    : $"sequence usada por [{Lista(Ordenadas(sequence.Colunas))}], esperada por [{Lista(Ordenadas(esperada.Colunas))}]",
+                ([var sequence], [var esperada]) => Diferenca(sequence, esperada),
             };
             if (diferenca is not null)
             {
@@ -90,6 +89,17 @@ internal static class ComparacaoDoInventario
             yield return $"gatilhos de evento: lidos [{Lista(eventos)}], esperados [{Lista(esperado.TriggersDeEvento)}]";
         }
     }
+
+    // As colunas primeiro, depois a definição.
+    private static string? Diferenca(SequenceEsquema sequence, SequenceEsperada esperada) =>
+        !MesmosItens(sequence.Colunas, esperada.Colunas)
+            ? $"sequence usada por [{Lista(Ordenadas(sequence.Colunas))}], esperada por [{Lista(Ordenadas(esperada.Colunas))}]"
+        : sequence.Incremento != esperada.Incremento ? $"incremento lido {Texto(sequence.Incremento)}, esperado {Texto(esperada.Incremento)}"
+        : sequence.Minimo != esperada.Minimo ? $"mínimo lido {Texto(sequence.Minimo)}, esperado {Texto(esperada.Minimo)}"
+        : sequence.Maximo != esperada.Maximo ? $"máximo lido {Texto(sequence.Maximo)}, esperado {Texto(esperada.Maximo)}"
+        : sequence.Inicio != esperada.Inicio ? $"início lido {Texto(sequence.Inicio)}, esperado {Texto(esperada.Inicio)}"
+        : sequence.Ciclica != esperada.Ciclica ? $"cíclica lida {Texto(sequence.Ciclica)}, esperada {Texto(esperada.Ciclica)}"
+        : null;
 
     private static string? Diferenca(TabelaEsquema tabela, TabelaInventariada esperada)
     {
@@ -184,6 +194,11 @@ internal static class ComparacaoDoInventario
             return objetos;
         }
 
+        if (DiferencaDasEstatisticas(tabela.EstatisticasEstendidas, tabela.IndicesDeExpressao, esperada.EstatisticasEstendidas, esperada.IndicesDeExpressao) is { } estatisticas)
+        {
+            return estatisticas;
+        }
+
         var chaves = tabela.ChavesEstrangeiras.ToLookup(chave => chave.Nome, StringComparer.Ordinal);
         var chavesEsperadas = esperada.ChavesEstrangeiras.ToLookup(chave => chave.Nome, StringComparer.Ordinal);
         var nomes = chaves.Select(grupo => grupo.Key).Union(chavesEsperadas.Select(grupo => grupo.Key), StringComparer.Ordinal).Order(StringComparer.Ordinal);
@@ -224,7 +239,31 @@ internal static class ComparacaoDoInventario
         : residual.DependenciasIncompletas != esperado.DependenciasIncompletas
             ? $"dependências incompletas lidas {Texto(residual.DependenciasIncompletas)}, esperadas {Texto(esperado.DependenciasIncompletas)}"
         : residual.Populada != esperado.Populada ? $"populada lida {Texto(residual.Populada)}, esperada {Texto(esperado.Populada)}"
-        : null;
+        : residual.LeTabelaEstrangeira != esperado.LeTabelaEstrangeira
+            ? $"leitura de tabela estrangeira lida {Texto(residual.LeTabelaEstrangeira)}, esperada {Texto(esperado.LeTabelaEstrangeira)}"
+        : !MesmaSequencia(residual.ColunasComEstatisticasDesligadas?.ToArray(), esperado.ColunasComEstatisticasDesligadas?.ToArray())
+            ? $"colunas com estatísticas desligadas lidas {TextoDaLista(residual.ColunasComEstatisticasDesligadas?.ToArray())}, esperadas {TextoDaLista(esperado.ColunasComEstatisticasDesligadas?.ToArray())}"
+        : DiferencaDasEstatisticas(residual.EstatisticasEstendidas, residual.IndicesDeExpressao, esperado.EstatisticasEstendidas, esperado.IndicesDeExpressao);
+
+    // Os objetos que guardam estatística, de uma tabela ou materialized view, inteiros e na ordem do contrato (a declaração vale
+    // em qualquer ordem).
+    private static string? DiferencaDasEstatisticas(
+        IReadOnlyList<EstatisticaEstendida>? estendidasLidas, IReadOnlyList<IndiceDeExpressao>? indicesLidos,
+        IReadOnlyList<EstendidaInventariada>? estendidasDeclaradas, IReadOnlyList<IndiceDeExpressaoInventariado>? indicesDeclarados)
+    {
+        var estendidas = estendidasLidas?.Select(EstendidaInventariada.De).ToArray();
+        var estendidasEsperadas = estendidasDeclaradas?.OrderBy(estendida => estendida.Nome.Esquema, StringComparer.Ordinal).ThenBy(estendida => estendida.Nome.Nome, StringComparer.Ordinal).ToArray();
+        if (!MesmaSequencia(estendidas, estendidasEsperadas))
+        {
+            return $"estatísticas estendidas lidas {TextoDaLista(estendidas)}, esperadas {TextoDaLista(estendidasEsperadas)}";
+        }
+
+        var deExpressao = indicesLidos?.Select(IndiceDeExpressaoInventariado.De).ToArray();
+        var deExpressaoEsperados = indicesDeclarados?.OrderBy(indice => indice.Nome, StringComparer.Ordinal).ToArray();
+        return MesmaSequencia(deExpressao, deExpressaoEsperados)
+            ? null
+            : $"índices de expressão lidos {TextoDaLista(deExpressao)}, esperados {TextoDaLista(deExpressaoEsperados)}";
+    }
 
     // Os objetos de uma lista da tabela, por nome e inteiros (pela projeção, comparada pela estrutura: o texto só serve à
     // mensagem, e dois valores diferentes podem ter o mesmo), e depois a ordem ordinal de nome, que é do
@@ -278,6 +317,8 @@ internal static class ComparacaoDoInventario
         : !MesmasReferencias(coluna.ReferenciasDaGeracao, esperada.ReferenciasDaGeracao)
             ? $"referências da geração lidas {Texto(ReferenciasEsperadas.De(coluna.ReferenciasDaGeracao))}, esperadas {Texto(esperada.ReferenciasDaGeracao)}"
         : coluna.RestritaPeloTipo != esperada.RestritaPeloTipo ? $"restrita pelo tipo lida {Texto(coluna.RestritaPeloTipo)}, esperada {Texto(esperada.RestritaPeloTipo)}"
+        : coluna.EstatisticasDesligadas != esperada.EstatisticasDesligadas
+            ? $"estatísticas desligadas lidas {Texto(coluna.EstatisticasDesligadas)}, esperadas {Texto(esperada.EstatisticasDesligadas)}"
         : null;
 
     // A ordem das colunas é do contrato (a da tabela): comparada também.
@@ -304,6 +345,12 @@ internal static class ComparacaoDoInventario
         colunas.Select(coluna => coluna.ToString()).Order(StringComparer.Ordinal);
 
     private static string Lista<T>(IEnumerable<T> itens) => string.Join(", ", itens);
+
+    // Nula (não informada) é diferente de vazia.
+    private static bool MesmaSequencia<T>(T[]? lidas, T[]? esperadas) =>
+        lidas is null || esperadas is null ? lidas is null && esperadas is null : lidas.SequenceEqual(esperadas);
+
+    private static string TextoDaLista<T>(T[]? itens) => itens is null ? "sem resposta" : $"[{Lista(itens)}]";
 
     private static string Texto(object? valor) => valor switch
     {

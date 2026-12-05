@@ -222,7 +222,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
         var banco = await servidor.CriarBancoDoDiarioAsync(cancelamento);
         try
         {
-            var destino = await ConectarDoDiarioAsync(banco, cancelamento);
+            var destino = await ConectarComoDonoAsync(banco, cancelamento);
             return new BancoDoDiario(destino, banco, async () => await servidor.ApagarAsync(banco));
         }
         catch
@@ -233,7 +233,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
     }
 
     /// <inheritdoc/>
-    public override Task<DialetoDestino> ConectarOutroAsync(BancoDoDiario banco, CancellationToken cancelamento) => ConectarDoDiarioAsync(banco.Banco, cancelamento);
+    public override Task<DialetoDestino> ConectarOutroAsync(BancoDoDiario banco, CancellationToken cancelamento) => ConectarComoDonoAsync(banco.Banco, cancelamento);
 
     /// <inheritdoc/>
     public override async Task<string?> LerChaveAsync(BancoDoDiario banco, NomeObjeto tabela, string chave, CancellationToken cancelamento)
@@ -273,13 +273,31 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
             cancelamento);
 
     /// <inheritdoc/>
-    public override async Task<IAsyncDisposable> SegurarAsync(BancoDoDiario banco, NomeObjeto tabela, CancellationToken cancelamento)
+    public override Task<IAsyncDisposable> SegurarAsync(BancoDoDiario banco, NomeObjeto tabela, CancellationToken cancelamento) =>
+        SegurarAsync(banco.Banco, tabela, cancelamento);
+
+    /// <inheritdoc/>
+    public override Task<IAsyncDisposable> SegurarAsync(BancoDaFinalizacao banco, NomeObjeto objeto, CancellationToken cancelamento) =>
+        SegurarAsync(banco.Banco, objeto, cancelamento);
+
+    /// <inheritdoc/>
+    public override Task DerrubarBloqueioAsync(BancoDaFinalizacao banco, CancellationToken cancelamento) => DerrubarAsync(banco.Banco, cancelamento);
+
+    // A tabela, com a trava mais forte; a materialized view, que o LOCK não aceita, lida na transação aberta (o REFRESH
+    // espera a leitura acabar).
+    private async Task<IAsyncDisposable> SegurarAsync(string banco, NomeObjeto tabela, CancellationToken cancelamento)
     {
-        var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        var conexao = await servidor.AbrirComoAdministradorAsync(banco, cancelamento);
         try
         {
             var transacao = await conexao.BeginTransactionAsync(cancelamento);
-            await using (var travar = new NpgsqlCommand($"LOCK TABLE {Citado(tabela)} IN ACCESS EXCLUSIVE MODE", conexao, transacao))
+            bool visao;
+            await using (var tipo = new NpgsqlCommand($"SELECT c.relkind = 'm' FROM pg_catalog.pg_class c WHERE c.oid = '{Citado(tabela)}'::pg_catalog.regclass", conexao, transacao))
+            {
+                visao = (bool)(await tipo.ExecuteScalarAsync(cancelamento))!;
+            }
+
+            await using (var travar = new NpgsqlCommand(visao ? $"SELECT FROM {Citado(tabela)} LIMIT 0" : $"LOCK TABLE {Citado(tabela)} IN ACCESS EXCLUSIVE MODE", conexao, transacao))
             {
                 await travar.ExecuteNonQueryAsync(cancelamento);
             }
@@ -329,7 +347,130 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
     /// <inheritdoc/>
     public override Task DerrubarBloqueioAsync(BancoDoDiario banco, CancellationToken cancelamento) => DerrubarAsync(banco.Banco, cancelamento);
 
-    private Task<DialetoDestino> ConectarDoDiarioAsync(string banco, CancellationToken cancelamento) =>
+    /// <inheritdoc/>
+    public override async ValueTask<BancoDaFinalizacao> CriarBancoDaFinalizacaoAsync(CancellationToken cancelamento)
+    {
+        var banco = await servidor.CriarBancoDaFinalizacaoAsync(cancelamento);
+        try
+        {
+            var destino = await ConectarComoDonoAsync(banco, cancelamento);
+            return new BancoDaFinalizacao(destino, banco, async () => await servidor.ApagarAsync(banco));
+        }
+        catch
+        {
+            await servidor.ApagarAsync(banco);
+            throw;
+        }
+    }
+
+    /// <inheritdoc/>
+    public override async Task<IReadOnlyList<long>> CriarObjetosGrandesAsync(BancoDaFinalizacao banco, int quantos, bool alheios, CancellationToken cancelamento)
+    {
+        var papel = alheios ? ServidorPostgreSql.Outro : ServidorPostgreSql.Dono;
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using (var trocar = new NpgsqlCommand($"SET ROLE {papel}", conexao))
+        {
+            await trocar.ExecuteNonQueryAsync(cancelamento);
+        }
+
+        var criados = new List<long>();
+        await using var criar = new NpgsqlCommand($"SELECT pg_catalog.lo_create(0)::pg_catalog.int8 FROM pg_catalog.generate_series(1, {quantos})", conexao);
+        await using var leitor = await criar.ExecuteReaderAsync(cancelamento);
+        while (await leitor.ReadAsync(cancelamento))
+        {
+            criados.Add(leitor.GetInt64(0));
+        }
+
+        return criados;
+    }
+
+    /// <inheritdoc/>
+    public override async Task<int> ContarObjetosGrandesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using var comando = new NpgsqlCommand("SELECT pg_catalog.count(*)::integer FROM pg_catalog.pg_largeobject_metadata", conexao);
+        return (int)(await comando.ExecuteScalarAsync(cancelamento))!;
+    }
+
+    /// <inheritdoc/>
+    public override async Task<IReadOnlyList<string>?> LerVisaoAsync(BancoDaFinalizacao banco, NomeObjeto visao, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using (var populada = new NpgsqlCommand("SELECT c.relispopulated FROM pg_catalog.pg_class c WHERE c.oid = $1::pg_catalog.regclass", conexao))
+        {
+            populada.Parameters.Add(new NpgsqlParameter { Value = Citado(visao) });
+            if (await populada.ExecuteScalarAsync(cancelamento) is not true)
+            {
+                return null;
+            }
+        }
+
+        await using var ler = new NpgsqlCommand($"SELECT v::text FROM {Citado(visao)} v ORDER BY 1", conexao);
+        await using var leitor = await ler.ExecuteReaderAsync(cancelamento);
+        var linhas = new List<string>();
+        while (await leitor.ReadAsync(cancelamento))
+        {
+            linhas.Add(leitor.GetString(0));
+        }
+
+        return linhas;
+    }
+
+    /// <inheritdoc/>
+    public override async Task<string> LerEstatisticasAsync(BancoDaFinalizacao banco, NomeObjeto tabela, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using var comando = new NpgsqlCommand(
+            """
+            SELECT coalesce(pg_catalog.string_agg(t.texto, ' | '), '')
+            FROM (SELECT coalesce(s.most_common_vals::text, '') || ' ' || coalesce(s.histogram_bounds::text, '') AS texto
+                  FROM pg_catalog.pg_stats s WHERE s.schemaname = $1 AND s.tablename = $2
+                  UNION ALL
+                  SELECT coalesce(e.most_common_vals::text, '') FROM pg_catalog.pg_stats_ext e WHERE e.statistics_schemaname = $1 AND e.statistics_name = $2
+                  UNION ALL
+                  SELECT coalesce(x.most_common_vals::text, '') FROM pg_catalog.pg_stats_ext_exprs x WHERE x.statistics_schemaname = $1 AND x.statistics_name = $2) t
+            """,
+            conexao);
+        comando.Parameters.Add(new NpgsqlParameter { Value = tabela.Esquema });
+        comando.Parameters.Add(new NpgsqlParameter { Value = tabela.Nome });
+        return (string)(await comando.ExecuteScalarAsync(cancelamento))!;
+    }
+
+    /// <inheritdoc/>
+    public override async Task<string?> LerDefinicaoDaEstendidaAsync(BancoDaFinalizacao banco, NomeObjeto estatistica, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using var comando = new NpgsqlCommand(
+            """
+            SELECT pg_catalog.pg_get_statisticsobjdef(s.oid) || ' alvo ' || coalesce(s.stxstattarget, -1) || ' dono ' || s.stxowner::pg_catalog.regrole
+            FROM pg_catalog.pg_statistic_ext s JOIN pg_catalog.pg_namespace n ON n.oid = s.stxnamespace
+            WHERE n.nspname = $1 AND s.stxname = $2
+            """,
+            conexao);
+        comando.Parameters.Add(new NpgsqlParameter { Value = estatistica.Esquema });
+        comando.Parameters.Add(new NpgsqlParameter { Value = estatistica.Nome });
+        return (string?)await comando.ExecuteScalarAsync(cancelamento);
+    }
+
+    /// <inheritdoc/>
+    public override Task TrocarLinhasDasEstatisticasAsync(BancoDaFinalizacao banco, CancellationToken cancelamento) =>
+        servidor.ExecutarAsync(banco.Banco, "UPDATE fin.est_comum SET nome = 'MarcadorEstat'", cancelamento);
+
+    /// <inheritdoc/>
+    public override Task TrocarFonteDasVisoesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento) =>
+        servidor.ExecutarAsync(banco.Banco, "UPDATE fin.fonte SET nome = 'MarcadorNovo' || id", cancelamento);
+
+    /// <inheritdoc/>
+    public override async Task<(long Valor, bool Chamada)> LerSequenceAsync(BancoDaFinalizacao banco, NomeObjeto sequence, CancellationToken cancelamento)
+    {
+        await using var conexao = await servidor.AbrirComoAdministradorAsync(banco.Banco, cancelamento);
+        await using var comando = new NpgsqlCommand($"SELECT s.last_value, s.is_called FROM {Citado(sequence)} s", conexao);
+        await using var leitor = await comando.ExecuteReaderAsync(cancelamento);
+        Assert.True(await leitor.ReadAsync(cancelamento), $"Ajuste: {sequence} sem linha.");
+        return (leitor.GetInt64(0), leitor.GetBoolean(1));
+    }
+
+    private Task<DialetoDestino> ConectarComoDonoAsync(string banco, CancellationToken cancelamento) =>
         _provedor.ConectarDestinoAsync(new SegredoConexao(servidor.StringDeConexao(banco, ServidorPostgreSql.Dono, servidor.SenhaDono)), cancelamento);
 
     private static string Citado(NomeObjeto nome) => CitacaoPostgreSql.Citar(nome);
@@ -443,13 +584,67 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
             // As linhas do fim do script: a particionada pela raiz (o 75 está em pedidos_2) e a mãe sem a herdeira (que tem 60).
             MaioresValores = new()
             {
-                Comum = new(Coluna("lojas", "id"), 91),
-                SemValor = new(Coluna("cliente", "id"), null),
-                SoNegativos = new(Coluna("Cliente", "id"), -2),
-                Particionada = Caso.Presente(new MaiorValorEsperado(Coluna("pedidos", "id"), 75)),
-                MaeDeHeranca = Caso.Presente(new MaiorValorEsperado(Coluna("pessoa", "id"), 12)),
+                Comum = new(Coluna("lojas", "id"), 91) { Menor = 1 },
+                SemValor = new(Coluna("cliente", "id"), null) { Menor = null },
+                SoNegativos = new(Coluna("Cliente", "id"), -2) { Menor = -7 },
+                Particionada = Caso.Presente(new MaiorValorEsperado(Coluna("pedidos", "id"), 75) { Menor = 40 }),
+                MaeDeHeranca = Caso.Presente(new MaiorValorEsperado(Coluna("pessoa", "id"), 12) { Menor = 12 }),
                 ColunaDeTexto = Coluna("tipos", "texto"),
             },
+
+            // A seq_protocolo só deu USAGE ao leitor, que não basta.
+            UltimosValores = Caso.Presente(new UltimosValoresEsperados
+            {
+                Chamada = new(Nome("seq_chamada"), 739_051_826_473_905_182),
+                Recomecada = new(Nome("seq_avulsa"), 40),
+                SemPermissao = Nome("seq_protocolo"),
+                Tabela = Nome("lojas"),
+            }),
+
+            // As sequences do banco da finalização (finalizacao-de-conformidade.sql).
+            Ajustes = Caso.Presente(new AjustesEsperados
+            {
+                Ascendente = new(new NomeObjeto("fin", "seq_sobe"), 500, true, 1, 1, 100_000),
+                Descendente = new(new NomeObjeto("fin", "seq_desce"), -500, true, -5, -100_000, -1),
+                Recomecada = new(new NomeObjeto("fin", "seq_recomecada"), 700, false, 1, 1, 100_000),
+                SemPermissao = new NomeObjeto("fin", "seq_alheia"),
+                SoAtualiza = new NomeObjeto("fin", "seq_so_atualiza"),
+            }),
+
+            // A cota do dialeto com o max_locks_per_transaction padrão do contêiner (64): 64 - 16.
+            // O login não é dono do banco da finalização: a estatística dos large objects fica.
+            ObjetosGrandes = Caso.Presente(new ObjetosGrandesEsperados { Quantos = 120, MaximoPorLote = 48, LimpaEstatistica = false }),
+            Visoes = Caso.Presente(new VisoesEsperadas
+            {
+                Base = new NomeObjeto("fin", "v_base"),
+                Topo = new NomeObjeto("fin", "v_topo"),
+                ComFalha = new NomeObjeto("fin", "v_unica"),
+                Alheia = new NomeObjeto("fin", "v_alheia"),
+                Remota = new NomeObjeto("fin", "v_remota"),
+                Sentinela = "SentinelaVisao7f3a",
+                Marcador = "MarcadorNovo",
+            }),
+            Estatisticas = Caso.Presente(new EstatisticasEsperadas
+            {
+                Comum = new NomeObjeto("fin", "est_comum"),
+                ColunaDesligada = new ReferenciaColuna(new NomeObjeto("fin", "est_comum"), "desligada"),
+                EstendidaDesligada = new NomeObjeto("fin", "est_desligada"),
+                IndiceDesligado = new NomeObjeto("fin", "est_expressao"),
+                Vazia = new NomeObjeto("fin", "est_vazia"),
+                EstendidaDaVazia = new NomeObjeto("fin", "est_vazia_colunas"),
+                EstendidaComExpressao = new NomeObjeto("fin", "est_vazia_expressao"),
+                Particionada = new NomeObjeto("fin", "est_particionada"),
+                ParticaoVazia = new NomeObjeto("fin", "est_parte_vazia"),
+                ExMae = new NomeObjeto("fin", "est_ex_mae"),
+                SoHerdada = new NomeObjeto("fin", "est_so_herdada"),
+                SemEstatistica = new NomeObjeto("fin", "est_nunca"),
+                Visao = new NomeObjeto("fin", "v_base"),
+                Alheia = new NomeObjeto("fin", "est_alheia"),
+                Remota = new NomeObjeto("fin", "est_mae"),
+                Sentinela = "SentinelaEstat5b1e",
+                Marcador = "MarcadorEstat",
+                Residual = "residual7c2d9e",
+            }),
 
             // As linhas do fim do script, lidas pelo dono no destino: a mãe de herança múltipla só tem a linha da herdeira
             // (loja.ficha), e a loja.forcada força a segurança por linha também para o dono.
@@ -556,7 +751,9 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
 
     // O leitor da origem lê tudo do esquema loja, menos uma coluna de uma tabela e a tabela sem colunas; não lê fora dele (sem
     // USAGE ou sem SELECT) e
-    // tem a leitura filtrada onde há segurança por linha. Não grava, não limpa, não ajusta e não marca o banco.
+    // tem a leitura filtrada onde há segurança por linha. Não grava, não limpa, não ajusta, não refaz estatística e não marca o
+    // banco. Das sequences, só lê o valor da que lhe deu SELECT: o USAGE de seq_protocolo e de seq_regressiva não basta, nem o
+    // SELECT num esquema sem USAGE (alheio.seq_do_dono).
     private static LadoDoAcesso AcessoDoLeitor()
     {
         var porLinha = Leitor(podeLer: true) with { LeituraFiltradaPorLinha = true, EscritaRestritaPorLinha = true };
@@ -576,29 +773,36 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
                 [Nome("repartida_1")] = porLinha,
             },
             PodeLimpar = false,
+            PodeAtualizarEstatisticas = false,
+            PodeLerUltimoValor = false,
+            ExcecoesDosUltimosValores = new Dictionary<NomeObjeto, bool?> { [Nome("seq_avulsa")] = true, [Nome("seq_chamada")] = true },
             PodeAjustar = false,
         };
     }
 
     // O dono do destino pode tudo no que é dele, fora a segurança por linha forçada; nas tabelas do terceiro papel e na da
-    // extensão (que continua do administrador), só o que lhe foi concedido; e nada na tabela dele num esquema sem USAGE.
+    // extensão (que continua do administrador), só o que lhe foi concedido; e nada na tabela dele num esquema sem USAGE. Dono do
+    // banco, refaz a estatística também do que é de outro.
     private static LadoDoAcesso AcessoDoDono(int versao)
     {
-        var nada = new PermissoesTabelaEsperadas(false, false, false, false, false, false, false, false, false);
+        var nada = new PermissoesTabelaEsperadas(false, false, false, false, false, false, false, false, false) { PodeAtualizarEstatisticas = true };
         return new()
         {
             Banco = new(PodeMarcarBanco: true, PodeCriarEsquema: true),
-            Tabelas = new(true, true, true, true, true, true, true, false, false),
+            Tabelas = new(true, true, true, true, true, true, true, false, false) { PodeAtualizarEstatisticas = true },
             ExcecoesDasTabelas = new Dictionary<NomeObjeto, PermissoesTabelaEsperadas>
             {
                 [Nome("alheia")] = nada with { PodeEsvaziar = true, PodeReferenciar = true, ColunasSemLeitura = ["id"] },
                 [Nome("alheia_colunas")] = nada with { PodeInserir = true, PodeGravarIdentidade = true, PodeReferenciar = true, ColunasSemLeitura = ["id", "nota", "dobro"] },
                 [Nome("alheia_insercao")] = nada with { PodeInserir = true, PodeGravarIdentidade = true, ColunasSemLeitura = ["id"] },
                 [Nome("vazia_alheia")] = nada with { PodeInserir = true, PodeGravarIdentidade = true, PodeReferenciar = true },
-                [new NomeObjeto("alheio", "do_dono")] = nada,
+                [new NomeObjeto("alheio", "do_dono")] = nada with { PodeAtualizarEstatisticas = false },
                 [Nome("da_extensao")] = nada with { ColunasSemLeitura = ["id"] },
-                [Nome("forcada")] = new(true, true, true, true, true, true, true, true, true),
+                [Nome("forcada")] = new(true, true, true, true, true, true, true, true, true) { PodeAtualizarEstatisticas = true },
             },
+            PodeAtualizarEstatisticas = true,
+            PodeLerUltimoValor = true,
+            ExcecoesDosUltimosValores = new Dictionary<NomeObjeto, bool?> { [Nome("seq_alheia")] = false, [new NomeObjeto("alheio", "seq_do_dono")] = false },
             PodeLimpar = true,
             ExcecoesDosResiduais = new Dictionary<NomeObjeto, bool?>
             {
@@ -612,7 +816,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
     }
 
     // As permissões de quem só lê (ou nem isso).
-    private static PermissoesTabelaEsperadas Leitor(bool podeLer) => new(podeLer, false, false, false, false, false, false, false, false);
+    private static PermissoesTabelaEsperadas Leitor(bool podeLer) => new(podeLer, false, false, false, false, false, false, false, false) { PodeAtualizarEstatisticas = false };
 
     // Escrito à mão a partir do esquema-de-conformidade.sql, nunca copiado da saída do leitor: a classe de cada coluna pela
     // matriz de tipos da especificação, a semântica pelo DDL. O tipo nativo é o do format_type com o caminho de busca só no
@@ -678,6 +882,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
                 ],
                 ChavePrimaria = ["id"],
                 IndicesUnicos = [Indice("ix_tipos_curto", [Elemento("curto")], predicado: new(["id", "curto"])), Primario("tipos_pkey", "id")],
+                EstatisticasEstendidas = [new(Nome("est_tipos"))],
                 Checks = [new("ck_tipos_texto", new(["texto"]))],
             },
             new()
@@ -710,6 +915,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
                     ColTexto("linha", Texto, Classe.NaoSuportado),
                     Col("tamanho", Inteiro, Classe.Exclusao, geracao: GeracaoColuna.Armazenada, referencias: new(["linha"])),
                 ],
+                EstatisticasEstendidas = [new(Nome("est_externa"))],
             },
             new()
             {
@@ -783,9 +989,12 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
                     Col("pedido", Grande, suportadoInteiro, nula: false),
                     Col("loja", Inteiro, suportadoInteiro, nula: false),
                     Col("numero", Grande, suportadoInteiro),
-                    ColTexto("produto", Texto, suportadoTexto),
+
+                    // O alvo zero; o 50 de "pedido" não é zero.
+                    ColTexto("produto", Texto, suportadoTexto, semEstatistica: true),
                 ],
                 ChavesEstrangeiras = [new("fk_itens_pedidos", ["loja", "pedido"], Nome("pedidos"), ["loja", "id"])],
+                EstatisticasEstendidas = [new(Nome("est_itens"), Desligada: true), new(Nome("est_itens_expressao"), TemExpressao: true)],
             },
             new() { Nome = Nome("pessoa"), Colunas = [Col("id", Grande, suportadoInteiro), ColTexto("apelido", Texto, suportadoTexto)], Checks = [new("ck_pessoa_id", new(["id"]))] },
             new()
@@ -892,6 +1101,9 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
 
                 // A coluna só incluída fica de fora; a do predicado entra.
                 Exclusoes = [new("ex_reservas", new(["periodo", "nota"])), new("ex_reservas_expressao", new(["nota"])), new("ex_reservas_sala", new(["sala", "periodo"]))],
+
+                // O índice da exclusão de expressão também guarda estatística; o predicado não é expressão da chave.
+                IndicesDeExpressao = [new("ex_reservas_expressao")],
             },
             new()
             {
@@ -969,16 +1181,20 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
         ];
         SequenceEsperada[] sequences =
         [
-            new(Nome("contadores_sempre_seq"), [Coluna("contadores", "sempre")]),
-            new(Nome("contadores_por_padrao_seq"), [Coluna("contadores", "por_padrao")]),
-            new(Nome("contadores_serie_seq"), [Coluna("contadores", "serie")]),
-            new(Nome("eventos_id_seq"), [Coluna("eventos", "id")]),
-            new(Nome("seq_numero"), [Coluna("itens", "numero"), Coluna("pedidos", "numero")]),
-            new(Nome("pedidos_9_numero_seq"), [Coluna("pedidos_9", "numero")]),
-            new(Nome("seq_avulsa"), []),
-            new(Nome("seq_protocolo"), [Coluna("protocolos", "base"), Coluna("protocolos", "numero")]),
-            new(Nome("seq_alheia"), []),
-            new(new NomeObjeto("alheio", "seq_do_dono"), []),
+            Sequence(Nome("contadores_sempre_seq"), [Coluna("contadores", "sempre")]),
+            Sequence(Nome("contadores_por_padrao_seq"), [Coluna("contadores", "por_padrao")]),
+
+            // A do serial tem o tipo da coluna: o máximo é o do integer.
+            Sequence(Nome("contadores_serie_seq"), [Coluna("contadores", "serie")], maximo: int.MaxValue),
+            Sequence(Nome("eventos_id_seq"), [Coluna("eventos", "id")]),
+            Sequence(Nome("seq_numero"), [Coluna("itens", "numero"), Coluna("pedidos", "numero")]),
+            Sequence(Nome("pedidos_9_numero_seq"), [Coluna("pedidos_9", "numero")]),
+            Sequence(Nome("seq_avulsa"), []),
+            Sequence(Nome("seq_chamada"), []),
+            Sequence(Nome("seq_protocolo"), [Coluna("protocolos", "base"), Coluna("protocolos", "numero")]),
+            Sequence(Nome("seq_regressiva"), [], incremento: -5, minimo: -1000, maximo: 500, inicio: 400, ciclica: true),
+            Sequence(Nome("seq_alheia"), []),
+            Sequence(new NomeObjeto("alheio", "seq_do_dono"), []),
         ];
         ResidualInventariado[] residuais =
         [
@@ -993,6 +1209,19 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
             Visao("mv_de_volta", incompletas: true),
             Visao("mv_ciclo_a", incompletas: true),
             Visao("mv_ciclo_b", incompletas: true),
+            Visao("mv_estatisticas") with
+            {
+                ColunasComEstatisticasDesligadas = ["z", "c"],
+                EstatisticasEstendidas =
+                [
+                    new(new NomeObjeto("Idioma\"X", "est_visao"), Desligada: true),
+                    new(Nome("est_visao"), TemExpressao: true),
+                    new(Nome("est_visao_ligada")),
+                ],
+                IndicesDeExpressao = [new("ix_visao_expressao", Desligada: true), new("ix_visao_ligado")],
+            },
+            Visao("mv_estrangeira", populada: false) with { LeTabelaEstrangeira = true },
+            Visao("mv_estrangeira_por_visao", populada: false) with { LeTabelaEstrangeira = true },
             new(new NomeObjeto("pg_catalog", "pg_largeobject"), TipoObjetoResidual.ObjetosGrandes),
         ];
 
@@ -1061,6 +1290,20 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
                     .. dezoito ? [new CheckInventariado("ck_indexada_nao_imposto", new(["b"]), Imposta: false)] : Array.Empty<CheckInventariado>(),
                     new("ck_indexada_nao_validado", new(["a"])),
                 ],
+
+                // Uma em outro esquema (o alvo 50 não é zero), a de coluna e expressão com o alvo zero e a de uma expressão só.
+                EstatisticasEstendidas =
+                [
+                    new(new NomeObjeto("Idioma\"X", "est_indexada")),
+                    new(Nome("est_indexada_expressao"), Desligada: true, TemExpressao: true),
+                    new(Nome("est_indexada_so_expressao"), TemExpressao: true),
+                ],
+
+                // O alvo zero numa das duas expressões basta; o 50 não é zero; o não único entra.
+                IndicesDeExpressao =
+                [
+                    new("ix_indexada_expressoes", Desligada: true), new("ix_indexada_linha"), new("ix_indexada_misto"), new("ix_indexada_nao_unico"),
+                ],
             },
             new() { Nome = Nome("checada"), Colunas = [Col("id", Inteiro, suportadoInteiro), ColTexto("nota", Texto, suportadoTexto)], Checks = [new("ck_checada_linha", new([], Incompletas: true))] },
             new()
@@ -1074,6 +1317,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
                 IndicesUnicos = [Indice("ix_lotes_so_pai", [Elemento("id", colacao: null), Elemento("parte", colacao: null)])],
                 Checks = [new("ck_lotes_parte", new(["parte"]))],
                 Triggers = [new("tg_lotes")],
+                IndicesDeExpressao = [new("ix_lotes_expressao")],
             },
             new()
             {
@@ -1084,6 +1328,9 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
                 IndicesUnicos = [Indice("ix_lotes_1_proprio", [Elemento("id", colacao: null)])],
                 Checks = [new("ck_lotes_1_local", new(["id"]))],
                 Triggers = [new("tg_lotes", Herdada: true), new("tg_lotes_1_proprio")],
+
+                // O anexado ao da particionada guarda a estatística da partição, com o alvo dela.
+                IndicesDeExpressao = [new("lotes_1_expr_idx", Desligada: true)],
             },
             .. dezessete
                 ?
@@ -1147,9 +1394,21 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
 
     private static ElementoEsperado Elemento(string? coluna, ColacaoEsperada? colacao) => new(coluna, colacao);
 
-    // Uma materialized view populada, sem dependência de outra nem de função, salvo declaradas.
+    // Uma sequence com o padrão do PostgreSQL (crescente, de 1 ao maior bigint, sem recomeçar), salvo declarado.
+    private static SequenceEsperada Sequence(
+        NomeObjeto nome, ReferenciaColuna[] colunas, long incremento = 1, long minimo = 1, long maximo = long.MaxValue, long inicio = 1, bool ciclica = false) =>
+        new(nome, colunas) { Incremento = incremento, Minimo = minimo, Maximo = maximo, Inicio = inicio, Ciclica = ciclica };
+
+    // Uma materialized view populada, sem dependência de outra nem de função, tabela estrangeira nem objeto com estatística, salvo
+    // declarados.
     private static ResidualInventariado Visao(string nome, bool populada = true, bool incompletas = false) =>
-        new(Nome(nome), TipoObjetoResidual.VisaoMaterializada, incompletas, populada);
+        new(Nome(nome), TipoObjetoResidual.VisaoMaterializada, incompletas, populada)
+        {
+            LeTabelaEstrangeira = false,
+            ColunasComEstatisticasDesligadas = [],
+            EstatisticasEstendidas = [],
+            IndicesDeExpressao = [],
+        };
 
     private static TabelaInventariada Particao(string nome, string pai, ColunaInventariada[] colunas, string[]? chavePrimaria = null, bool publicada = false) =>
         new() { Nome = Nome(nome), Tipo = TipoTabela.Particao, Pai = Nome(pai), Colunas = colunas, ChavePrimaria = chavePrimaria ?? [], Publicada = publicada };
@@ -1160,6 +1419,7 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
         GeracaoColuna geracao = GeracaoColuna.Nenhuma, string? tipoBase = null, FaixaEsperada? faixa = null, int? precisao = null, int? escala = null,
         LimiteEsperado? comprimento = null, ReferenciasEsperadas? referencias = null, bool restrita = false) => new()
         {
+            EstatisticasDesligadas = false,
             Nome = nome,
             TipoNativo = tipo,
             Situacao = classe.Situacao,
@@ -1181,8 +1441,9 @@ public sealed class FixturePostgreSql(ServidorPostgreSql servidor) : FixtureDial
     private static ColunaInventariada ColTexto(
         string nome, string tipo, Classe classe, bool nula = true, string? tipoBase = null, int? comprimento = null, LimiteEsperado? limite = null,
         bool caixa = false, bool espacoFinal = false, bool restrita = false, GeracaoColuna geracao = GeracaoColuna.Nenhuma,
-        ReferenciasEsperadas? referencias = null, ColacaoEsperada? colacao = null, bool semColacao = false) => new()
+        ReferenciasEsperadas? referencias = null, ColacaoEsperada? colacao = null, bool semColacao = false, bool semEstatistica = false) => new()
         {
+            EstatisticasDesligadas = semEstatistica,
             Nome = nome,
             TipoNativo = tipo,
             Situacao = classe.Situacao,

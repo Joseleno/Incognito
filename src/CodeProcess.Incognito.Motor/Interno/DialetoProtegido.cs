@@ -29,15 +29,15 @@ internal enum LadoBanco
 /// escapada e cortada; uma subclasse, só com o código (a mensagem é virtual e rodaria código do dialeto); e qualquer outra,
 /// inclusive código fora da faixa, vira falha <c>INC3001</c> só com o tipo, a operação e o lado. Nas operações que tocam dado
 /// de coluna ou texto de quem administra o banco (o maior valor, a identidade com o marcador, a gravação do marcador, a
-/// existência de linhas no destino, o bloqueio e o diário), nem a recusa nem a <see cref="IncognitoException"/> de tipo
+/// existência de linhas no destino, o bloqueio, o diário, o valor atual das sequences e a finalização), nem a recusa nem a <see cref="IncognitoException"/> de tipo
 /// exato levam a mensagem: só o código. A concessão do bloqueio volta protegida (<see cref="ConcessaoProtegida"/>): a perda
 /// sai como <c>INC4001</c>, saída 1.
 /// </para>
 /// <para>
-/// O diário só trabalha com a concessão viva: cada operação recebe a concessão, o dialeto recebe o token do chamador ligado
+/// O diário e a finalização só trabalham com a concessão viva: cada operação recebe a concessão, o dialeto recebe o token do chamador ligado
 /// à perda do bloqueio, e a perda sai como <c>INC4001</c>, nunca como cancelamento do chamador. A recusa do dialeto no
-/// diário é falha (saída 1), porque ele só trabalha na execução. O que o dialeto devolve do diário é conferido: o que se
-/// contradiz é falha, nunca pulado.
+/// diário e na finalização é falha (saída 1), porque eles só trabalham na execução. O que o dialeto devolve neles é conferido:
+/// o que se contradiz é falha, nunca pulado.
 /// </para>
 /// <para>
 /// Da exceção original nunca se lê <see cref="Exception.Data"/>, <see cref="Exception.StackTrace"/>,
@@ -210,6 +210,30 @@ internal sealed partial class DialetoProtegido : IAsyncDisposable
         catch (Exception excecao)
         {
             throw TraduzirSemMensagem(excecao, _provedor, "ler se uma tabela tem linhas", _lado, cancelamento, aceitaRecusa: true);
+        }
+    }
+
+    /// <summary>
+    /// Se o destino guarda estatística do conteúdo de uma tabela ou materialized view (<see cref="LeitorDadosDestino.TemEstatisticasAsync"/>).
+    /// Qualquer exceção sai só com o código ou o tipo; uma recusa sai como recusa do plano.
+    /// </summary>
+    /// <param name="tabela">A tabela ou a view, como o catálogo do destino a guarda.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>Se há; nulo se o login não enxerga todas, o pior caso.</returns>
+    /// <exception cref="InvalidOperationException">O banco é a origem (defeito do motor).</exception>
+    /// <exception cref="PlanoRecusadoException">O dialeto recusou a leitura.</exception>
+    /// <exception cref="FalhaDialetoException">O dialeto falhou.</exception>
+    /// <exception cref="OperationCanceledException">Cancelado pelo chamador.</exception>
+    internal async Task<bool?> TemEstatisticasAsync(NomeObjeto tabela, CancellationToken cancelamento)
+    {
+        var destino = Destino("a existência de estatísticas só se lê no destino");
+        try
+        {
+            return await destino.Dados.TemEstatisticasAsync(tabela, cancelamento).ConfigureAwait(false);
+        }
+        catch (Exception excecao)
+        {
+            throw TraduzirSemMensagem(excecao, _provedor, "ler se uma tabela tem estatísticas", _lado, cancelamento, aceitaRecusa: true);
         }
     }
 
@@ -439,6 +463,53 @@ internal sealed partial class DialetoProtegido : IAsyncDisposable
         {
             throw TraduzirSemMensagem(excecao, _provedor, Operacao, _lado, cancelamento);
         }
+    }
+
+    /// <summary>
+    /// Lê o valor atual de sequences da origem. O valor pode ser o maior de uma coluna tratada: qualquer exceção sai só com o
+    /// código ou o tipo, nunca com a mensagem do dialeto, nem a de uma recusa.
+    /// </summary>
+    /// <param name="sequences">As sequences que o login lê, como o catálogo da origem as guarda.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>O valor de cada sequence pedida.</returns>
+    /// <exception cref="InvalidOperationException">O banco é o destino: a leitura é só da origem (defeito do motor).</exception>
+    /// <exception cref="FalhaDialetoException">O dialeto falhou, recusou a leitura ou devolveu outras sequences.</exception>
+    /// <exception cref="OperationCanceledException">Cancelado pelo chamador.</exception>
+    internal async Task<IReadOnlyDictionary<NomeObjeto, UltimoValor>> LerUltimosValoresAsync(IReadOnlyList<NomeObjeto> sequences, CancellationToken cancelamento)
+    {
+        const string Operacao = "ler o valor atual das sequences";
+        if (_banco is not DialetoOrigem origem)
+        {
+            throw new InvalidOperationException("O valor atual das sequences só se lê na origem.");
+        }
+
+        // Conferida aqui também: a lista errada é defeito do motor, e não falha do dialeto.
+        var pedidas = Lista.Copiar(sequences, nameof(sequences));
+        if (pedidas.Distinct().Count() != pedidas.Count)
+        {
+            throw new ArgumentException("A lista das sequences tem sequence repetida.", nameof(sequences));
+        }
+
+        Dictionary<NomeObjeto, UltimoValor>? valores;
+        try
+        {
+            // A cópia, dentro do try: o dicionário é do dialeto, e enumerá-lo roda código dele.
+            var lidos = await origem.Dados.LerUltimosValoresAsync(pedidas, cancelamento).ConfigureAwait(false);
+            valores = lidos?.ToDictionary(lido => lido.Key, lido => lido.Value);
+        }
+        catch (Exception excecao)
+        {
+            throw TraduzirSemMensagem(excecao, _provedor, Operacao, _lado, cancelamento);
+        }
+
+        if (valores is null)
+        {
+            throw new FalhaDialetoException(CodigosPlanejar.FalhaDoDialeto, $"O dialeto de {_provedor} devolveu um resultado desconhecido ao {Operacao}{NoLado(_lado)}.");
+        }
+
+        return valores.Count == pedidas.Count && pedidas.All(sequence => valores.TryGetValue(sequence, out var valor) && valor is not null)
+            ? valores
+            : throw new FalhaDialetoException(CodigosPlanejar.EsquemaIncoerente, $"O dialeto de {_provedor} devolveu um resultado que se contradiz ao {Operacao}{NoLado(_lado)}.");
     }
 
     /// <summary>Cita um identificador na sintaxe do banco.</summary>

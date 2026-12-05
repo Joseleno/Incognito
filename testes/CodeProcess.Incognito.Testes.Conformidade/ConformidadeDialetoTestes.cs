@@ -848,7 +848,9 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>(TFixture fixtu
         var sequences = esquema.Sequences.Select(sequence => sequence.Nome).ToHashSet();
         var sobras = esperado.ExcecoesDasTabelas.Keys.Where(nome => !tabelas.ContainsKey(nome)).Select(nome => $"exceção de acesso da tabela {nome}, que não foi lida")
             .Concat(esperado.ExcecoesDosResiduais.Keys.Where(nome => !residuais.ContainsKey(nome)).Select(nome => $"exceção de acesso do objeto residual {nome}, que não foi lido"))
-            .Concat(esperado.ExcecoesDasSequences.Keys.Where(nome => !sequences.Contains(nome)).Select(nome => $"exceção de acesso da sequence {nome}, que não foi lida"));
+            .Concat(esperado.ExcecoesDasEstatisticas.Keys.Where(nome => !residuais.ContainsKey(nome)).Select(nome => $"exceção das estatísticas do objeto residual {nome}, que não foi lido"))
+            .Concat(esperado.ExcecoesDasSequences.Keys.Where(nome => !sequences.Contains(nome)).Select(nome => $"exceção de acesso da sequence {nome}, que não foi lida"))
+            .Concat(esperado.ExcecoesDosUltimosValores.Keys.Where(nome => !sequences.Contains(nome)).Select(nome => $"exceção do valor atual da sequence {nome}, que não foi lida"));
         foreach (var sobra in sobras)
         {
             yield return sobra;
@@ -903,6 +905,15 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>(TFixture fixtu
             {
                 yield return $"objeto residual {nome}: limpar lido {Marcas.Texto(permissoes.PodeLimpar)}, esperado {Marcas.Texto(declarado)}";
             }
+
+            // As estatísticas só têm resposta na materialized view.
+            var estatisticas = residuais[nome].Tipo != TipoObjetoResidual.VisaoMaterializada ? null
+                : esperado.ExcecoesDasEstatisticas.TryGetValue(nome, out var outra) ? outra
+                : esperado.PodeAtualizarEstatisticas;
+            if (permissoes.PodeAtualizarEstatisticas != estatisticas)
+            {
+                yield return $"objeto residual {nome}: estatísticas lidas {Marcas.Texto(permissoes.PodeAtualizarEstatisticas)}, esperadas {Marcas.Texto(estatisticas)}";
+            }
         }
 
         foreach (var permissoes in acesso.Sequences.Where(permissoes => sequences.Contains(permissoes.Nome)))
@@ -911,6 +922,12 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>(TFixture fixtu
             if (permissoes.PodeAjustar != declarado)
             {
                 yield return $"sequence {permissoes.Nome}: ajustar lido {Marcas.Texto(permissoes.PodeAjustar)}, esperado {Marcas.Texto(declarado)}";
+            }
+
+            var doValor = esperado.ExcecoesDosUltimosValores.TryGetValue(permissoes.Nome, out var outro) ? outro : esperado.PodeLerUltimoValor;
+            if (permissoes.PodeLerUltimoValor != doValor)
+            {
+                yield return $"sequence {permissoes.Nome}: valor atual lido {Marcas.Texto(permissoes.PodeLerUltimoValor)}, esperado {Marcas.Texto(doValor)}";
             }
         }
     }
@@ -1173,6 +1190,16 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>(TFixture fixtu
             {
                 yield return $"sequence {sequence.Nome} usada pela coluna {coluna}, que não existe";
             }
+
+            // Só o que se informa se contradiz: um nulo nunca recusa.
+            if (sequence is { Minimo: { } minimo, Maximo: { } maximo } && minimo > maximo)
+            {
+                yield return $"sequence {sequence.Nome} com o mínimo acima do máximo";
+            }
+            else if (sequence is { Minimo: { } menor, Maximo: { } maior, Inicio: { } inicio } && (inicio < menor || inicio > maior))
+            {
+                yield return $"sequence {sequence.Nome} com o início fora da faixa";
+            }
         }
 
         // As dependências entre materialized views: só das que existem, sem a própria, em ordem e sem ciclo (a atualização
@@ -1180,7 +1207,9 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>(TFixture fixtu
         var visoes = esquema.ObjetosResiduais.Where(objeto => objeto.Tipo == TipoObjetoResidual.VisaoMaterializada).DistinctBy(objeto => objeto.Nome).ToDictionary(objeto => objeto.Nome);
         foreach (var residual in esquema.ObjetosResiduais)
         {
-            if (residual.Tipo != TipoObjetoResidual.VisaoMaterializada && (residual.DependeDe.Count > 0 || residual.DependenciasIncompletas is not null || residual.Populada is not null))
+            if (residual.Tipo != TipoObjetoResidual.VisaoMaterializada
+                && (residual.DependeDe.Count > 0 || residual.DependenciasIncompletas is not null || residual.Populada is not null || residual.LeTabelaEstrangeira is not null
+                    || residual.ColunasComEstatisticasDesligadas is not null || residual.EstatisticasEstendidas is not null || residual.IndicesDeExpressao is not null))
             {
                 yield return $"residual {residual.Nome} ({residual.Tipo}) com dependências ou marcas de materialized view";
             }
@@ -1199,6 +1228,30 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>(TFixture fixtu
             else if (EmCiclo(residual, visoes))
             {
                 yield return $"residual {residual.Nome} numa dependência circular";
+            }
+
+            // Como nas tabelas: pelo nome do objeto, e a lista não informada nunca recusa.
+            foreach (var repetida in Repetidos(residual.ColunasComEstatisticasDesligadas ?? []))
+            {
+                yield return $"coluna com estatísticas desligadas {repetida} do residual {residual.Nome} repetida";
+            }
+
+            foreach (var repetida in Repetidos((residual.EstatisticasEstendidas ?? []).Select(estendida => estendida.Nome)))
+            {
+                yield return $"estatística estendida {repetida} do residual {residual.Nome} repetida";
+            }
+
+            foreach (var repetido in Repetidos((residual.IndicesDeExpressao ?? []).Select(indice => indice.Nome)))
+            {
+                yield return $"índice de expressão {repetido} do residual {residual.Nome} repetido";
+            }
+        }
+
+        foreach (var permissoes in esquema.Acesso?.Residuais ?? [])
+        {
+            if (permissoes.Tipo != TipoObjetoResidual.VisaoMaterializada && permissoes.PodeAtualizarEstatisticas is not null)
+            {
+                yield return $"permissões do objeto residual {permissoes.Nome} ({permissoes.Tipo}) com estatísticas fora de materialized view";
             }
         }
     }
@@ -1274,6 +1327,17 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>(TFixture fixtu
         foreach (var trigger in tabela.Triggers.Where(trigger => trigger.Herdada && tabela.Tipo != TipoTabela.Particao))
         {
             yield return $"trigger {trigger.Nome} de {tabela.Nome} herdada fora de partição";
+        }
+
+        // Pelo nome do objeto, nunca pelo texto dele ("a.b"."c" e "a"."b.c" são outras); a lista não informada nunca recusa.
+        foreach (var repetida in Repetidos((tabela.EstatisticasEstendidas ?? []).Select(estendida => estendida.Nome)))
+        {
+            yield return $"estatística estendida {repetida} de {tabela.Nome} repetida";
+        }
+
+        foreach (var repetido in Repetidos((tabela.IndicesDeExpressao ?? []).Select(indice => indice.Nome)))
+        {
+            yield return $"índice de expressão {repetido} de {tabela.Nome} repetido";
         }
     }
 

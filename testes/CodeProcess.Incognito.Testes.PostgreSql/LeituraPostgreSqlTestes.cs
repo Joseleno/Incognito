@@ -45,6 +45,158 @@ public sealed partial class LeituraPostgreSqlTestes(ServidorPostgreSql servidor)
 
     [Fact]
     [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task Os_extremos_nunca_chegam_a_uma_particao_estrangeira_em_qualquer_nivel()
+    {
+        await NoBancoAsync(async (banco, cancelamento) =>
+        {
+            await servidor.ExecutarAsync(
+                banco,
+                "CREATE TABLE loja.arvore (id bigint) PARTITION BY RANGE (id); CREATE TABLE loja.arvore_a PARTITION OF loja.arvore FOR VALUES FROM (0) TO (100); "
+                + "CREATE TABLE loja.arvore_b PARTITION OF loja.arvore FOR VALUES FROM (100) TO (1000) PARTITION BY RANGE (id); INSERT INTO loja.arvore VALUES (7); "
+                + "GRANT SELECT ON loja.arvore TO incognito_leitor;",
+                cancelamento);
+            var coluna = new ReferenciaColuna(new NomeObjeto("loja", "arvore"), "id");
+            await using (var origem = await ConectarAsync(banco, cancelamento))
+            {
+                await using var sessao = await origem.AbrirLeituraAsync(Pedido(1), cancelamento);
+                Assert.Equal(7L, await sessao.Leitores[0].LerMaiorValorAsync(coluna, cancelamento));
+            }
+
+            await servidor.ExecutarAsync(banco, "CREATE FOREIGN TABLE loja.arvore_longe PARTITION OF loja.arvore_b FOR VALUES FROM (100) TO (200) SERVER remoto", cancelamento);
+            await using (var origem = await ConectarAsync(banco, cancelamento))
+            {
+                await using var sessao = await origem.AbrirLeituraAsync(Pedido(1), cancelamento);
+                var recusa = await Assert.ThrowsAsync<DialetoRecusouException>(() => sessao.Leitores[0].LerMaiorValorAsync(coluna, cancelamento));
+
+                Assert.Equal("INC3154", recusa.Codigo);
+                Assert.Equal(91L, await sessao.Leitores[0].LerMaiorValorAsync(_lojas, cancelamento));
+            }
+        });
+    }
+
+    [Theory]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    [InlineData("b integer", "ALTER TABLE loja.trocada RENAME a TO x; ALTER TABLE loja.trocada RENAME b TO a")]
+    [InlineData("b numeric", "ALTER TABLE loja.trocada RENAME a TO x; ALTER TABLE loja.trocada RENAME b TO a")]
+    [InlineData("b text", "ALTER TABLE loja.trocada RENAME a TO x; ALTER TABLE loja.trocada RENAME b TO a")]
+    [InlineData("b integer", "ALTER TABLE loja.trocada ALTER a TYPE oid")]
+    public async Task A_coluna_trocada_por_outra_depois_do_instante_nunca_e_lida(string outra, string mudanca)
+    {
+        // Renomear e trocar o tipo por outro de mesma forma não trocam o arquivo da tabela: a guarda não vê, o catálogo do instante ainda diz que a coluna é a inteira, e
+        // a consulta leria a outra.
+        await NoBancoAsync(async (banco, cancelamento) =>
+        {
+            await servidor.ExecutarAsync(banco, $"CREATE TABLE loja.trocada (a integer, {outra}); INSERT INTO loja.trocada VALUES (1, 999); GRANT SELECT ON loja.trocada TO incognito_leitor", cancelamento);
+            await using var origem = await ConectarAsync(banco, cancelamento);
+            await using var sessao = await origem.AbrirLeituraAsync(Pedido(1), cancelamento);
+            var coluna = new ReferenciaColuna(new NomeObjeto("loja", "trocada"), "a");
+            Assert.Equal(1L, await sessao.Leitores[0].LerMaiorValorAsync(coluna, cancelamento));
+            await using var outraSessao = await origem.AbrirLeituraAsync(Pedido(1), cancelamento);
+            await sessao.DisposeAsync();
+
+            await servidor.ExecutarAsync(banco, mudanca, cancelamento);
+            var falha = await Assert.ThrowsAsync<IncognitoException>(() => outraSessao.Leitores[0].LerMaiorValorAsync(coluna, cancelamento));
+
+            Assert.Equal("INC3129", falha.Codigo);
+            Assert.DoesNotContain("999", falha.ToString(), StringComparison.Ordinal);
+            Assert.Equal(91L, await outraSessao.Leitores[0].LerMaiorValorAsync(_lojas, cancelamento));
+        });
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task Os_extremos_exigem_o_caminho_de_busca_imposto_e_nao_deixam_a_recusa_da_estrangeira()
+    {
+        await NoBancoAsync(async (banco, cancelamento) =>
+        {
+            await using var origem = await ConectarAsync(banco, cancelamento);
+            await using var sessao = await origem.AbrirLeituraAsync(Pedido(1), cancelamento);
+            var leitor = (LeitorDaSessaoPostgreSql)sessao.Leitores[0];
+            Assert.Equal(91L, await leitor.LerMaiorValorAsync(_lojas, cancelamento));
+            await using (var recusa = new NpgsqlCommand("SELECT COALESCE(pg_catalog.current_setting('restrict_nonsystem_relation_kind', true), '')", leitor.Conexao))
+            {
+                Assert.Equal("", await recusa.ExecuteScalarAsync(cancelamento));
+            }
+
+            await SessaoLeituraPostgreSql.ExecutarAsync(leitor.Conexao, "SET LOCAL search_path = loja, pg_catalog", cancelamento);
+            var falha = await Assert.ThrowsAsync<IncognitoException>(() => leitor.LerMaiorValorAsync(_lojas, cancelamento));
+            Assert.Equal("INC3132", falha.Codigo);
+        });
+    }
+
+    [Theory]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    [InlineData(false, "INC3129")]
+    [InlineData(true, "INC3154")]
+    public async Task A_particao_anexada_entre_a_conferencia_e_a_leitura_nunca_conta(bool estrangeira, string codigo)
+    {
+        // A trava de leitura não barra o ATTACH. A partição comum traria a linha nova; a estrangeira, o dado de fora do banco, e
+        // essa o servidor nem chega a ler.
+        await NoBancoAsync(async (banco, cancelamento) =>
+        {
+            await servidor.ExecutarAsync(
+                banco,
+                "CREATE SERVER arquivo_da_leitura FOREIGN DATA WRAPPER file_fdw; "
+                + "CREATE TABLE loja.janela (id bigint) PARTITION BY RANGE (id); CREATE TABLE loja.janela_a PARTITION OF loja.janela FOR VALUES FROM (0) TO (100); INSERT INTO loja.janela VALUES (7); "
+                + "CREATE TABLE loja.janela_b (id bigint); INSERT INTO loja.janela_b VALUES (150); "
+                + "CREATE FOREIGN TABLE loja.janela_longe (id bigint) SERVER arquivo_da_leitura OPTIONS (program 'echo 150', format 'csv'); GRANT SELECT ON loja.janela TO incognito_leitor",
+                cancelamento);
+            await using var origem = await ConectarAsync(banco, cancelamento);
+            await using var sessao = await origem.AbrirLeituraAsync(Pedido(1), cancelamento);
+            var coluna = new ReferenciaColuna(new NomeObjeto("loja", "janela"), "id");
+            Assert.Equal(7L, await sessao.Leitores[0].LerMaiorValorAsync(coluna, cancelamento));
+
+            ((LeitorDaSessaoPostgreSql)sessao.Leitores[0]).AntesDosExtremos = ct => servidor.ExecutarAsync(
+                banco, $"SET lock_timeout = '5s'; ALTER TABLE loja.janela ATTACH PARTITION loja.janela_{(estrangeira ? "longe" : "b")} FOR VALUES FROM (100) TO (1000)", ct);
+            var falha = await Assert.ThrowsAnyAsync<IncognitoException>(() => sessao.Leitores[0].LerMaiorValorAsync(coluna, cancelamento));
+            ((LeitorDaSessaoPostgreSql)sessao.Leitores[0]).AntesDosExtremos = null;
+
+            Assert.Equal(codigo, falha.Codigo);
+            Assert.DoesNotContain("150", falha.ToString(), StringComparison.Ordinal);
+            Assert.Equal(91L, await sessao.Leitores[0].LerMaiorValorAsync(_lojas, cancelamento));
+        });
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task Os_extremos_de_colunas_de_todo_tipo_inteiro_aceitam_a_faixa_de_uma_sequence()
+    {
+        // A faixa do bigint numa coluna smallint, as bordas do bigint, um domínio e nomes que precisam de citação.
+        await NoBancoAsync(async (banco, cancelamento) =>
+        {
+            await servidor.ExecutarAsync(
+                banco,
+                "CREATE DOMAIN loja.d_curto AS smallint; "
+                + "CREATE TABLE loja.\"Ta\"\"b;ela $1\" (p smallint, \"i $2 \"\" ; --\" integer, g bigint, d loja.d_curto, nula bigint); "
+                + "INSERT INTO loja.\"Ta\"\"b;ela $1\" VALUES (-32768, 5, -9223372036854775808, 3, NULL), (32767, -5, 9223372036854775807, -3, NULL); "
+                + "GRANT SELECT ON loja.\"Ta\"\"b;ela $1\" TO incognito_leitor;",
+                cancelamento);
+            await using var origem = await ConectarAsync(banco, cancelamento);
+            await using var sessao = await origem.AbrirLeituraAsync(Pedido(1), cancelamento);
+            static ExtremoDeColuna Item(string coluna, Extremo extremo, long minimo, long maximo) =>
+                new() { Coluna = coluna, Extremo = extremo, Faixa = new FaixaInteira { Minimo = minimo, Maximo = maximo } };
+            var pedido = new PedidoExtremos
+            {
+                Tabela = new NomeObjeto("loja", "Ta\"b;ela $1"),
+                Itens =
+                [
+                    Item("p", Extremo.Maior, 1, long.MaxValue),
+                    Item("p", Extremo.Menor, long.MinValue, -1),
+                    Item("i $2 \" ; --", Extremo.Menor, 1, int.MaxValue),
+                    Item("g", Extremo.Maior, long.MinValue, long.MaxValue),
+                    Item("g", Extremo.Menor, long.MinValue, long.MaxValue),
+                    Item("d", Extremo.Maior, 1, 2),
+                    Item("d", Extremo.Menor, -3, 3),
+                    Item("nula", Extremo.Maior, long.MinValue, long.MaxValue),
+                ],
+            };
+
+            Assert.Equal([32767L, -32768L, 5L, long.MaxValue, long.MinValue, null, -3L, null], await sessao.Leitores[0].LerExtremosAsync(pedido, cancelamento));
+        });
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
     public async Task A_queda_do_coordenador_nunca_deixa_a_leitura_vazia_em_silencio()
     {
         // Sem o coordenador, as travas somem e o TRUNCATE passa; o leitor, que ainda não tinha lido a tabela, a leria vazia

@@ -252,6 +252,94 @@ public abstract class FixtureDialeto
     /// <param name="cancelamento">Cancela a operação.</param>
     /// <returns>A tarefa.</returns>
     public abstract Task DerrubarBloqueioAsync(BancoDoDiario banco, CancellationToken cancelamento);
+
+    /// <summary>
+    /// Cria um banco da finalização novo (os casos de <see cref="EsquemaDeConformidade.Ajustes"/>), de outro dono, com os
+    /// objetos do login do destino salvo os que os casos dizem, e o conecta com esse login. Nome único.
+    /// </summary>
+    /// <param name="cancelamento">Cancela a criação.</param>
+    /// <returns>O banco, que o teste descarta.</returns>
+    public abstract ValueTask<BancoDaFinalizacao> CriarBancoDaFinalizacaoAsync(CancellationToken cancelamento);
+
+    /// <summary>O valor atual de uma sequence do banco da finalização e se ele já saiu dela, lidos como administrador.</summary>
+    /// <param name="banco">O banco da finalização.</param>
+    /// <param name="sequence">A sequence.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>O valor e a chamada.</returns>
+    public abstract Task<(long Valor, bool Chamada)> LerSequenceAsync(BancoDaFinalizacao banco, NomeObjeto sequence, CancellationToken cancelamento);
+
+    /// <summary>Cria, como administrador, large objects no banco da finalização: do login, ou de outro papel.</summary>
+    /// <param name="banco">O banco da finalização.</param>
+    /// <param name="quantos">Quantos.</param>
+    /// <param name="alheios">Se são de outro papel, que o login não apaga.</param>
+    /// <param name="cancelamento">Cancela a criação.</param>
+    /// <returns>Os identificadores criados: a suíte os procura nas falhas.</returns>
+    public abstract Task<IReadOnlyList<long>> CriarObjetosGrandesAsync(BancoDaFinalizacao banco, int quantos, bool alheios, CancellationToken cancelamento);
+
+    /// <summary>Quantos large objects o banco da finalização tem, de qualquer dono, contados como administrador.</summary>
+    /// <param name="banco">O banco da finalização.</param>
+    /// <param name="cancelamento">Cancela a contagem.</param>
+    /// <returns>A contagem.</returns>
+    public abstract Task<int> ContarObjetosGrandesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento);
+
+    /// <summary>O conteúdo de uma materialized view do banco da finalização, como texto, lido como administrador.</summary>
+    /// <param name="banco">O banco da finalização.</param>
+    /// <param name="visao">A view.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>As linhas, como texto; nulo quando a view não está populada.</returns>
+    public abstract Task<IReadOnlyList<string>?> LerVisaoAsync(BancoDaFinalizacao banco, NomeObjeto visao, CancellationToken cancelamento);
+
+    /// <summary>
+    /// Troca, como administrador, o texto da tabela das views do banco da finalização: o sentinela sai, e entra o
+    /// <see cref="VisoesEsperadas.Marcador"/>.
+    /// </summary>
+    /// <param name="banco">O banco da finalização.</param>
+    /// <param name="cancelamento">Cancela a troca.</param>
+    /// <returns>A tarefa.</returns>
+    public abstract Task TrocarFonteDasVisoesAsync(BancoDaFinalizacao banco, CancellationToken cancelamento);
+
+    /// <summary>
+    /// O conteúdo das estatísticas de uma tabela (as próprias e as herdadas), de um índice ou de uma estatística estendida, como
+    /// texto, lido como administrador.
+    /// </summary>
+    /// <param name="banco">O banco da finalização.</param>
+    /// <param name="tabela">A tabela, o índice ou a estatística.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>O texto; vazio sem estatística.</returns>
+    public abstract Task<string> LerEstatisticasAsync(BancoDaFinalizacao banco, NomeObjeto tabela, CancellationToken cancelamento);
+
+    /// <summary>
+    /// Lê, como administrador, a definição de uma estatística estendida (os tipos, as colunas, o alvo e o dono), sem o conteúdo.
+    /// </summary>
+    /// <param name="banco">O banco.</param>
+    /// <param name="estatistica">A estatística.</param>
+    /// <param name="cancelamento">Cancela a leitura.</param>
+    /// <returns>A definição; nula se a estatística não existe.</returns>
+    public abstract Task<string?> LerDefinicaoDaEstendidaAsync(BancoDaFinalizacao banco, NomeObjeto estatistica, CancellationToken cancelamento);
+
+    /// <summary>
+    /// Segura, em outra sessão, um objeto do banco da finalização até o descarte: a finalização dele espera a trava e falha.
+    /// </summary>
+    /// <param name="banco">O banco.</param>
+    /// <param name="objeto">A tabela ou a materialized view.</param>
+    /// <param name="cancelamento">Cancela a trava.</param>
+    /// <returns>O que solta a trava no descarte.</returns>
+    public abstract Task<IAsyncDisposable> SegurarAsync(BancoDaFinalizacao banco, NomeObjeto objeto, CancellationToken cancelamento);
+
+    /// <summary>Derruba a sessão que guarda o bloqueio do destino do banco da finalização.</summary>
+    /// <param name="banco">O banco.</param>
+    /// <param name="cancelamento">Cancela a queda.</param>
+    /// <returns>A tarefa.</returns>
+    public abstract Task DerrubarBloqueioAsync(BancoDaFinalizacao banco, CancellationToken cancelamento);
+
+    /// <summary>
+    /// Troca, como administrador, o texto da <see cref="EstatisticasEsperadas.Comum"/>: o sentinela sai, e entra o
+    /// <see cref="EstatisticasEsperadas.Marcador"/>.
+    /// </summary>
+    /// <param name="banco">O banco da finalização.</param>
+    /// <param name="cancelamento">Cancela a troca.</param>
+    /// <returns>A tarefa.</returns>
+    public abstract Task TrocarLinhasDasEstatisticasAsync(BancoDaFinalizacao banco, CancellationToken cancelamento);
 }
 
 /// <summary>O que a fixture faz com o diário criado, para a suíte conferir que o dialeto o recusa sem executar nada.</summary>
@@ -281,6 +369,50 @@ public sealed class BancoDoDiario : IAsyncDisposable
     /// <param name="banco">O nome do banco.</param>
     /// <param name="aoDescartar">O que a fixture faz no fim (apagar o banco), depois de descartar o dialeto.</param>
     public BancoDoDiario(DialetoDestino destino, string banco, Func<ValueTask> aoDescartar)
+    {
+        Destino = destino ?? throw new ArgumentNullException(nameof(destino));
+        ArgumentException.ThrowIfNullOrEmpty(banco);
+        Banco = banco;
+        _aoDescartar = aoDescartar ?? throw new ArgumentNullException(nameof(aoDescartar));
+    }
+
+    /// <summary>O destino.</summary>
+    public DialetoDestino Destino { get; }
+
+    /// <summary>O nome do banco.</summary>
+    public string Banco { get; }
+
+    /// <summary>Descarta o dialeto e apaga o banco; idempotente.</summary>
+    /// <returns>A tarefa do descarte.</returns>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _descartado, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await Destino.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            await _aoDescartar().ConfigureAwait(false);
+        }
+    }
+}
+
+/// <summary>Um banco da finalização conectado com o login do destino.</summary>
+public sealed class BancoDaFinalizacao : IAsyncDisposable
+{
+    private readonly Func<ValueTask> _aoDescartar;
+    private int _descartado;
+
+    /// <summary>Monta o banco.</summary>
+    /// <param name="destino">O destino conectado.</param>
+    /// <param name="banco">O nome do banco.</param>
+    /// <param name="aoDescartar">O que a fixture faz no fim (apagar o banco), depois de descartar o dialeto.</param>
+    public BancoDaFinalizacao(DialetoDestino destino, string banco, Func<ValueTask> aoDescartar)
     {
         Destino = destino ?? throw new ArgumentNullException(nameof(destino));
         ArgumentException.ThrowIfNullOrEmpty(banco);

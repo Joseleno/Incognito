@@ -11,7 +11,8 @@ namespace CodeProcess.Incognito.Dialetos.PostgreSql;
 /// </summary>
 /// <remarks>
 /// Nomes saem das colunas do catálogo, nunca de um cast para <c>regclass</c> (que depende do caminho de busca). Nada que
-/// guarde valor de linha é lido: nem estatísticas, comentários, texto de default, limites de partição, expressões de
+/// guarde valor de linha é lido: nem estatísticas (delas, só o nome, o alvo e se há expressão), o valor atual das sequences,
+/// comentários, texto de default, limites de partição, expressões de
 /// política, de índice e de restrição, condição e argumentos de trigger, texto de regra de reescrita, locale e regras de
 /// colação nem o conteúdo dos large objects. Das expressões da chave de partição e dos índices e dos predicados só saem,
 /// extraídos no servidor, os números das colunas citadas; dos <c>CHECK</c>s e das exclusões, as colunas da chave da
@@ -94,7 +95,7 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
     // domínio de domínio e a coluna de domínio guardam -1) e se algum domínio da cadeia tem CHECK. A colação da coluna já
     // é a efetiva (a do domínio ou a do COLLATE). E o tipo da coluna sem default próprio, porque o default do domínio vale
     // para ela: só o do tipo da coluna (o domínio criado sobre outro copia o default dele na criação, e o banco não sobe a
-    // cadeia).
+    // cadeia). O alvo de estatística é padrão no -1 (até o 16) e no nulo (do 17 em diante): só o zero desliga.
     private const string ConsultaColunasInicio = Tabelas + """
         SELECT a.attrelid AS tabela, a.attnum AS numero, a.attname AS nome, pg_catalog.format_type(a.atttypid, NULL) AS tipo_nativo,
                a.attnotnull AS nao_nulo, a.attgenerated AS geracao, a.attidentity AS identidade, a.attcollation AS colacao,
@@ -113,7 +114,7 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
                    WHERE d.classid = 'pg_catalog.pg_type'::pg_catalog.regclass AND d.objid = f.oid
                      AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype = 'e' AND e.extname = 'citext') AS final_citext,
                k.modificador AS modificador, k.restrita AS restrita,
-               CASE WHEN NOT a.atthasdef THEN t.oid END AS tipo_sem_default
+               CASE WHEN NOT a.atthasdef THEN t.oid END AS tipo_sem_default, coalesce(a.attstattarget, -1) = 0 AS sem_estatistica
         """;
 
     // No 18, o attnotnull também vale para um NOT NULL ainda não validado, e a coluna pode ter NULL; antes do 18 não há
@@ -309,6 +310,53 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
         WHERE NOT t.tgisinternal AND t.tgrelid IN (SELECT oid FROM tabelas)
         """;
 
+    // As relações que guardam estatística: as tabelas lidas e as materialized views.
+    private const string ComEstatistica = $"""
+        WITH relacoes AS (
+            SELECT c.oid
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relkind IN ('r', 'p', 'f', 'm') AND {FiltroDeEsquema})
+        """;
+
+    // As estatísticas estendidas, pelo catálogo da definição (nunca o dos dados): o nome, se o banco não a refaz e se há
+    // expressão, pelo tipo "e", que o banco acrescenta a toda estendida com expressão. O banco não a refaz se o alvo dela é zero
+    // (o padrão é -1 até o 16 e nulo do 17 em diante) ou se o de uma coluna dela é zero, porque ele monta a estendida com as
+    // estatísticas das colunas; a citada numa expressão não conta (a expressão é calculada à parte).
+    private const string ConsultaEstendidas = ComEstatistica + """
+        SELECT s.stxrelid AS relacao, n.nspname AS esquema, s.stxname AS nome,
+               coalesce(s.stxstattarget, -1) = 0
+                 OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                            WHERE a.attrelid = s.stxrelid AND a.attnum = ANY (s.stxkeys) AND a.attstattarget = 0) AS desligada,
+               'e' = ANY (s.stxkind) AS expressao
+        FROM pg_catalog.pg_statistic_ext s
+        JOIN pg_catalog.pg_namespace n ON n.oid = s.stxnamespace
+        WHERE s.stxrelid IN (SELECT oid FROM relacoes)
+        """;
+
+    // Os índices com expressão na chave, únicos ou não, e também os anexados ao índice de uma particionada: a estatística fica em
+    // cada um. O alvo é o das colunas do próprio índice, nos elementos de expressão (0 na chave). O ANALYZE não abre o índice que não
+    // está pronto, caso também do morto (um CONCURRENTLY interrompido); o só inválido ele refaz.
+    private const string ConsultaIndicesDeExpressao = ComEstatistica + """
+        SELECT i.indrelid AS relacao, x.relname AS nome,
+               NOT i.indisready
+                 OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                            WHERE a.attrelid = i.indexrelid AND a.attnum > 0 AND i.indkey[a.attnum - 1] = 0 AND a.attstattarget = 0) AS desligada
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
+        WHERE i.indexprs IS NOT NULL AND i.indrelid IN (SELECT oid FROM relacoes)
+        """;
+
+    // As colunas das materialized views com o alvo de estatística zero, na ordem da view.
+    private const string ConsultaColunasDosResiduaisSemEstatistica = $"""
+        SELECT a.attrelid, a.attname
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind = 'm' AND a.attnum > 0 AND NOT a.attisdropped AND a.attstattarget = 0 AND {FiltroDeEsquema}
+        ORDER BY a.attrelid, a.attnum
+        """;
+
     // Se a tabela está numa publicação que replica a inserção ou o esvaziamento: pela publicação de todas as tabelas (só as
     // persistentes, comuns e particionadas: a estrangeira e a unlogged nunca são publicadas), pela própria tabela ou por uma
     // acima dela na árvore, e pelo esquema dela ou de uma acima. Pelos catálogos base, nunca pela pg_publication_tables, que
@@ -361,11 +409,14 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
 
     // As colunas que tiram valor de uma sequence: pelo default da coluna (o pg_attrdef depende da sequence), pelo default
     // de um domínio (o pg_type depende dela; vale para as colunas sem default próprio) e pela identity (a sequence depende
-    // da coluna, internamente). O OWNED BY sozinho não conta: sem default, a coluna não tira valor da sequence.
+    // da coluna, internamente). O OWNED BY sozinho não conta: sem default, a coluna não tira valor da sequence. A definição
+    // dela (o incremento, a faixa, o início e o ciclo) vem do pg_sequence, legível por todos; o valor atual nunca.
     private const string ConsultaSequences = $"""
-        SELECT s.oid, n.nspname, s.relname, u.tabela, u.coluna, u.dominio
+        SELECT s.oid, n.nspname, s.relname, u.tabela, u.coluna, u.dominio,
+               q.seqincrement AS incremento, q.seqmin AS minimo, q.seqmax AS maximo, q.seqstart AS inicio, q.seqcycle AS ciclica
         FROM pg_catalog.pg_class s
         JOIN pg_catalog.pg_namespace n ON n.oid = s.relnamespace
+        JOIN pg_catalog.pg_sequence q ON q.seqrelid = s.oid
         LEFT JOIN LATERAL (
             SELECT ad.adrelid AS tabela, ad.adnum::integer AS coluna, NULL::pg_catalog.oid AS dominio
             FROM pg_catalog.pg_depend d
@@ -404,12 +455,9 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
         WHERE n.nspname = 'incognito' AND c.relkind IN ('r', 'p', 'f', 'v', 'm', 'i', 'I', 'S')
         """;
 
-    // O que cada materialized view lê, pelas dependências das regras de reescrita dela e das regras de SELECT das views por
-    // onde a leitura passa (nunca o texto das regras; as regras de INSERT, UPDATE e DELETE de uma view não são lidas pelo
-    // REFRESH): as materialized views lidas e se alguma regra da cadeia depende de uma função ou de um operador, que o banco
-    // não liga às tabelas que a função dele lê. A dependência da regra sobre a própria relação (no 15) fica de fora pelo
-    // dono da regra.
-    private const string ConsultaDependenciasDosResiduais = $"""
+    // As regras por onde passa a leitura de cada materialized view: as de reescrita dela e as de SELECT das views do caminho
+    // (nunca o texto das regras; as regras de INSERT, UPDATE e DELETE de uma view não são lidas pelo REFRESH).
+    private const string RegrasDosResiduais = $"""
         WITH RECURSIVE regras (visao, regra, dona) AS (
             SELECT c.oid, r.oid, r.ev_class
             FROM pg_catalog.pg_class c
@@ -423,11 +471,38 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
             JOIN pg_catalog.pg_class v ON v.oid = d.refobjid AND v.relkind = 'v'
             JOIN pg_catalog.pg_rewrite r ON r.ev_class = v.oid AND r.ev_type = '1'
             WHERE d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid <> g.dona)
+        """;
+
+    // O que cada materialized view lê, pelas dependências das regras: as materialized views lidas e se alguma regra da cadeia
+    // depende de uma função ou de um operador, que o banco não liga às tabelas que a função dele lê. A dependência da regra
+    // sobre a própria relação (no 15) fica de fora pelo dono da regra.
+    private const string ConsultaDependenciasDosResiduais = RegrasDosResiduais + """
+
         SELECT DISTINCT g.visao, d.refclassid IN ('pg_catalog.pg_proc'::pg_catalog.regclass, 'pg_catalog.pg_operator'::pg_catalog.regclass) AS funcao, l.oid AS lida
         FROM regras g
         JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND d.objid = g.regra
         LEFT JOIN pg_catalog.pg_class l ON d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND l.oid = d.refobjid AND l.relkind = 'm' AND l.oid <> g.dona
         WHERE d.refclassid IN ('pg_catalog.pg_proc'::pg_catalog.regclass, 'pg_catalog.pg_operator'::pg_catalog.regclass) OR l.oid IS NOT NULL
+        """;
+
+    // As materialized views que leem tabela estrangeira, pelas mesmas regras: a própria tabela lida ou uma descendente dela em
+    // qualquer nível (partição ou filha de herança). A leitura com ONLY também conta, o pior caso: a dependência não a distingue.
+    private const string ConsultaResiduaisDeEstrangeira = RegrasDosResiduais + """
+        ,
+        lidas (visao, relacao) AS (
+            SELECT g.visao, d.refobjid
+            FROM regras g
+            JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND d.objid = g.regra
+            JOIN pg_catalog.pg_class l ON l.oid = d.refobjid AND l.relkind IN ('r', 'p', 'f')
+            WHERE d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+            UNION
+            SELECT l.visao, i.inhrelid
+            FROM lidas l
+            JOIN pg_catalog.pg_inherits i ON i.inhparent = l.relacao)
+        SELECT DISTINCT l.visao
+        FROM lidas l
+        JOIN pg_catalog.pg_class c ON c.oid = l.relacao
+        WHERE c.relkind = 'f'
         """;
 
     // As permissões do login em cada tabela, pelo catálogo atual: as funções has_* e pg_has_role não leem o instante da
@@ -437,7 +512,8 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
     // ou em toda coluna que a carga grava (as geradas ficam de fora), e a referência, na tabela ou em toda coluna. A segurança
     // por linha vale para o login pelo catálogo atual ou, se a tabela sumiu (row_security_active daria
     // não), pelo instante da transação: ligada, sem o login ignorá-la (superusuário ou BYPASSRLS) e forçada ou de outro dono.
-    private const string ConsultaAcessoDasTabelas = Tabelas + """
+    // As estatísticas valem pela manutenção da tabela ou pela posse do banco.
+    private const string ConsultaAcessoDasTabelasInicio = Tabelas + """
         SELECT n.nspname AS esquema, c.relname AS nome,
                pg_catalog.has_table_privilege(c.oid, 'SELECT') IS NULL AS sumida,
                pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE') AS uso,
@@ -464,27 +540,45 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
                pg_catalog.row_security_active(c.oid)
                  OR (c.relrowsecurity
                      AND NOT (SELECT r.rolsuper OR r.rolbypassrls FROM pg_catalog.pg_roles r WHERE r.rolname = current_user)
-                     AND (c.relforcerowsecurity OR NOT pg_catalog.pg_has_role(c.relowner, 'USAGE'))) AS por_linha
+                     AND (c.relforcerowsecurity OR NOT pg_catalog.pg_has_role(c.relowner, 'USAGE'))) AS por_linha,
+               (
+        """;
+
+    private const string ConsultaAcessoDasTabelasFim = """
+         AS estatisticas
         FROM tabelas
         JOIN pg_catalog.pg_class c ON c.oid = tabelas.oid
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         """;
 
-    // As permissões nas materialized views (limpar é atualizá-las: no 17+, pelo MAINTAIN; antes, sendo dono) e nas sequences
-    // (ajustar é o setval, que exige UPDATE), com o USAGE no esquema e nulas para o objeto que sumiu.
+    // A manutenção de uma relação (atualizar a materialized view, refazer a estatística): no 17+, o MAINTAIN, que o dono tem
+    // enquanto não o tira de si; antes, sendo dono.
+    private const string Manter17 = " pg_catalog.has_table_privilege(c.oid, 'MAINTAIN')";
+
+    private const string Manter15 = " pg_catalog.pg_has_role(c.relowner, 'USAGE')";
+
+    // Fecha o parêntese das estatísticas: o dono do banco também as refaz, sem atualizar a materialized view.
+    private const string OuDonoDoBanco =
+        " OR (SELECT pg_catalog.pg_has_role(b.datdba, 'USAGE') FROM pg_catalog.pg_database b WHERE b.datname = pg_catalog.current_database()))";
+
+    // As permissões nas materialized views (limpar é atualizá-las, e as estatísticas) e nas sequences (ajustar é o setval, que
+    // exige UPDATE, comparado com o valor atual, que exige SELECT; ler o valor atual exige SELECT), com o USAGE no esquema e
+    // nulas para o objeto que sumiu.
     private const string ConsultaAcessoDosObjetosInicio = """
         SELECT n.nspname AS esquema, c.relname AS nome, c.relkind = 'S' AS sequence,
                pg_catalog.has_table_privilege(c.oid, 'SELECT') IS NULL AS sumida,
                pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE') AS uso,
-               CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(c.oid, 'UPDATE') ELSE
+               CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(c.oid, 'UPDATE') AND pg_catalog.has_sequence_privilege(c.oid, 'SELECT') ELSE
         """;
 
-    private const string LimparVisao17 = " pg_catalog.has_table_privilege(c.oid, 'MAINTAIN')";
-
-    private const string LimparVisao15 = " pg_catalog.pg_has_role(c.relowner, 'USAGE')";
+    private const string ConsultaAcessoDosObjetosMeio = """
+         END AS pode,
+               CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(c.oid, 'SELECT') END AS valor,
+               CASE WHEN c.relkind = 'm' THEN (
+        """;
 
     private const string ConsultaAcessoDosObjetosFim = $"""
-         END AS pode
+         END AS estatisticas
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('m', 'S') AND {FiltroDeEsquema}
@@ -594,10 +688,12 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
         var checks = await LerChecksAsync(colunas, cancelamento).ConfigureAwait(false);
         var exclusoes = await LerExclusoesAsync(colunas, cancelamento).ConfigureAwait(false);
         var triggers = await LerTriggersAsync(cancelamento).ConfigureAwait(false);
+        var estendidas = await LerEstendidasAsync(cancelamento).ConfigureAwait(false);
+        var indicesDeExpressao = await LerIndicesDeExpressaoAsync(cancelamento).ConfigureAwait(false);
         var publicadas = await LerPublicacoesAsync(cancelamento).ConfigureAwait(false);
         var assinadas = await LerAssinaturasAsync(cancelamento).ConfigureAwait(false);
         var sequences = await LerSequencesAsync(tabelas, colunas, cancelamento).ConfigureAwait(false);
-        var residuais = await LerResiduaisAsync(cancelamento).ConfigureAwait(false);
+        var residuais = await LerResiduaisAsync(estendidas, indicesDeExpressao, cancelamento).ConfigureAwait(false);
         var reservado = await LerEsquemaReservadoAsync(cancelamento).ConfigureAwait(false);
         var triggersDeEvento = await LerTriggersDeEventoAsync(cancelamento).ConfigureAwait(false);
         var acesso = await LerAcessoAsync(Conexao, conexao.Versao, cancelamento).ConfigureAwait(false);
@@ -625,6 +721,8 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
                     RestricoesCheck = Ordenados(checks[tabela.Oid], check => check.Nome),
                     RestricoesExclusao = Ordenados(exclusoes[tabela.Oid], exclusao => exclusao.Nome),
                     Triggers = Ordenados(triggers[tabela.Oid], trigger => trigger.Nome),
+                    EstatisticasEstendidas = Ordenadas(estendidas[tabela.Oid]),
+                    IndicesDeExpressao = Ordenados(indicesDeExpressao[tabela.Oid], indice => indice.Nome),
                 })
                 .OrderBy(tabela => tabela.Nome, OrdemDeNomes.Instancia)
                 .ToArray(),
@@ -646,10 +744,15 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
                     {
                         Nome = residual.Nome,
                         Tipo = residual.Tipo,
-                        PodeLimpar = residual.Tipo == TipoObjetoResidual.ObjetosGrandes ? acesso.LimparObjetosGrandes : acesso.Objetos.GetValueOrDefault((residual.Nome, false)),
+                        PodeLimpar = residual.Tipo == TipoObjetoResidual.ObjetosGrandes ? acesso.LimparObjetosGrandes : acesso.Objetos.GetValueOrDefault((residual.Nome, false))?.Pode,
+                        PodeAtualizarEstatisticas = residual.Tipo == TipoObjetoResidual.ObjetosGrandes ? null : acesso.Objetos.GetValueOrDefault((residual.Nome, false))?.Estatisticas,
                     }),
                 ],
-                Sequences = [.. sequences.Select(sequence => new PermissoesSequence { Nome = sequence.Nome, PodeAjustar = acesso.Objetos.GetValueOrDefault((sequence.Nome, true)) })],
+                Sequences =
+                [
+                    .. sequences.Select(sequence => (sequence.Nome, Acesso: acesso.Objetos.GetValueOrDefault((sequence.Nome, true))))
+                        .Select(par => new PermissoesSequence { Nome = par.Nome, PodeAjustar = par.Acesso?.Pode, PodeLerUltimoValor = par.Acesso?.LeUltimoValor }),
+                ],
             },
         };
     }
@@ -664,8 +767,9 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
     /// <returns>As permissões lidas.</returns>
     internal static async Task<AcessoBruto> LerAcessoAsync(NpgsqlConnection conexao, int versao, CancellationToken cancelamento)
     {
+        var manter = versao / 10000 >= 17 ? Manter17 : Manter15;
         var tabelas = new Dictionary<NomeObjeto, PermissoesTabela>();
-        await using (var comando = new NpgsqlCommand(ConsultaAcessoDasTabelas, conexao))
+        await using (var comando = new NpgsqlCommand(ConsultaAcessoDasTabelasInicio + manter + OuDonoDoBanco + ConsultaAcessoDasTabelasFim, conexao))
         {
             await using var leitor = await comando.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
             while (await leitor.ReadAsync(cancelamento).ConfigureAwait(false))
@@ -691,20 +795,23 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
                     PodeDesligarTriggers = dono,
                     LeituraFiltradaPorLinha = porLinha,
                     EscritaRestritaPorLinha = porLinha,
+                    PodeAtualizarEstatisticas = Pode(Marca(leitor, "estatisticas")),
                 });
             }
         }
 
-        var objetos = new Dictionary<(NomeObjeto Nome, bool Sequence), bool?>();
-        var consulta = ConsultaAcessoDosObjetosInicio + (versao / 10000 >= 17 ? LimparVisao17 : LimparVisao15) + ConsultaAcessoDosObjetosFim;
+        var objetos = new Dictionary<(NomeObjeto Nome, bool Sequence), AcessoAoObjeto>();
+        var consulta = ConsultaAcessoDosObjetosInicio + manter + ConsultaAcessoDosObjetosMeio + manter + OuDonoDoBanco + ConsultaAcessoDosObjetosFim;
         await using (var comando = new NpgsqlCommand(consulta, conexao))
         {
             await using var leitor = await comando.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
             while (await leitor.ReadAsync(cancelamento).ConfigureAwait(false))
             {
                 var nome = new NomeObjeto(leitor.GetString(leitor.GetOrdinal("esquema")), leitor.GetString(leitor.GetOrdinal("nome")));
-                var pode = leitor.GetBoolean(leitor.GetOrdinal("sumida")) ? null : E(Marca(leitor, "uso"), Marca(leitor, "pode"));
-                objetos.Add((nome, leitor.GetBoolean(leitor.GetOrdinal("sequence"))), pode);
+                var sumida = leitor.GetBoolean(leitor.GetOrdinal("sumida"));
+                var uso = Marca(leitor, "uso");
+                bool? Pode(string campo) => sumida ? null : E(uso, Marca(leitor, campo));
+                objetos.Add((nome, leitor.GetBoolean(leitor.GetOrdinal("sequence"))), new AcessoAoObjeto(Pode("pode"), Pode("valor"), Pode("estatisticas")));
             }
         }
 
@@ -939,6 +1046,7 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
             Faixa = semantica.Faixa,
             ReferenciasDaGeracao = daGeracao,
             RestritaPeloTipo = bruta.Restrita,
+            EstatisticasDesligadas = bruta.SemEstatistica,
         };
         return new ColunaLida(bruta.Numero, coluna, bruta.TipoSemDefault);
     }
@@ -1181,6 +1289,44 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
         return triggers.ToLookup(trigger => trigger.Tabela, trigger => trigger.Trigger);
     }
 
+    private async Task<ILookup<uint, EstatisticaEstendida>> LerEstendidasAsync(CancellationToken cancelamento)
+    {
+        var estendidas = new List<(uint Relacao, EstatisticaEstendida Estendida)>();
+        await using var comando = new NpgsqlCommand(ConsultaEstendidas, Conexao);
+        await using var leitor = await comando.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
+        while (await leitor.ReadAsync(cancelamento).ConfigureAwait(false))
+        {
+            estendidas.Add((leitor.GetFieldValue<uint>(leitor.GetOrdinal("relacao")), new EstatisticaEstendida
+            {
+                Nome = new NomeObjeto(leitor.GetString(leitor.GetOrdinal("esquema")), leitor.GetString(leitor.GetOrdinal("nome"))),
+                Desligada = leitor.GetBoolean(leitor.GetOrdinal("desligada")),
+                TemExpressao = leitor.GetBoolean(leitor.GetOrdinal("expressao")),
+            }));
+        }
+
+        return estendidas.ToLookup(estendida => estendida.Relacao, estendida => estendida.Estendida);
+    }
+
+    private static EstatisticaEstendida[] Ordenadas(IEnumerable<EstatisticaEstendida> estendidas) =>
+        [.. estendidas.OrderBy(estendida => estendida.Nome, OrdemDeNomes.Instancia)];
+
+    private async Task<ILookup<uint, IndiceDeExpressao>> LerIndicesDeExpressaoAsync(CancellationToken cancelamento)
+    {
+        var indices = new List<(uint Relacao, IndiceDeExpressao Indice)>();
+        await using var comando = new NpgsqlCommand(ConsultaIndicesDeExpressao, Conexao);
+        await using var leitor = await comando.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
+        while (await leitor.ReadAsync(cancelamento).ConfigureAwait(false))
+        {
+            indices.Add((leitor.GetFieldValue<uint>(leitor.GetOrdinal("relacao")), new IndiceDeExpressao
+            {
+                Nome = leitor.GetString(leitor.GetOrdinal("nome")),
+                Desligada = leitor.GetBoolean(leitor.GetOrdinal("desligada")),
+            }));
+        }
+
+        return indices.ToLookup(indice => indice.Relacao, indice => indice.Indice);
+    }
+
     private async Task<Dictionary<uint, bool>> LerPublicacoesAsync(CancellationToken cancelamento)
     {
         var publicadas = new Dictionary<uint, bool>();
@@ -1298,7 +1444,7 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
         Dictionary<uint, TabelaLida> tabelas, Dictionary<uint, List<ColunaLida>> colunas, CancellationToken cancelamento)
     {
         // As colunas que usam cada sequence, antes de tirar as das partições; só colunas das tabelas lidas.
-        var nomes = new Dictionary<uint, NomeObjeto>();
+        var lidas = new Dictionary<uint, SequenceLida>();
         var usos = new HashSet<(uint Sequence, uint Tabela, string Coluna)>();
         await using (var comando = new NpgsqlCommand(ConsultaSequences, Conexao))
         {
@@ -1306,7 +1452,13 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
             while (await leitor.ReadAsync(cancelamento).ConfigureAwait(false))
             {
                 var oid = leitor.GetFieldValue<uint>(0);
-                nomes.TryAdd(oid, new NomeObjeto(leitor.GetString(1), leitor.GetString(2)));
+                lidas.TryAdd(oid, new SequenceLida(
+                    new NomeObjeto(leitor.GetString(1), leitor.GetString(2)),
+                    leitor.GetInt64(leitor.GetOrdinal("incremento")),
+                    leitor.GetInt64(leitor.GetOrdinal("minimo")),
+                    leitor.GetInt64(leitor.GetOrdinal("maximo")),
+                    leitor.GetInt64(leitor.GetOrdinal("inicio")),
+                    leitor.GetBoolean(leitor.GetOrdinal("ciclica"))));
                 if (!leitor.IsDBNull(3))
                 {
                     var tabela = leitor.GetFieldValue<uint>(3);
@@ -1338,10 +1490,15 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
             tabelas[uso.Tabela] is { Tipo: TipoTabela.Particao, Pai: { } pai } && porNome.TryGetValue(pai, out var doPai)
             && usos.Contains((uso.Sequence, doPai.Oid, uso.Coluna));
 
-        return nomes
+        return lidas
             .Select(sequence => new SequenceEsquema
             {
-                Nome = sequence.Value,
+                Nome = sequence.Value.Nome,
+                Incremento = sequence.Value.Incremento,
+                Minimo = sequence.Value.Minimo,
+                Maximo = sequence.Value.Maximo,
+                Inicio = sequence.Value.Inicio,
+                Ciclica = sequence.Value.Ciclica,
                 Colunas = usos
                     .Where(uso => uso.Sequence == sequence.Key && !CopiaDoPai(uso))
                     .Select(uso => new ReferenciaColuna(tabelas[uso.Tabela].Nome, uso.Coluna))
@@ -1386,7 +1543,8 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
         return [.. nomes.Order(StringComparer.Ordinal)];
     }
 
-    private async Task<ObjetoResidual[]> LerResiduaisAsync(CancellationToken cancelamento)
+    private async Task<ObjetoResidual[]> LerResiduaisAsync(
+        ILookup<uint, EstatisticaEstendida> estendidas, ILookup<uint, IndiceDeExpressao> indicesDeExpressao, CancellationToken cancelamento)
     {
         var visoes = new Dictionary<uint, (NomeObjeto Nome, bool Populada)>();
         bool objetosGrandes;
@@ -1414,6 +1572,26 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
             }
         }
 
+        var deEstrangeira = new HashSet<uint>();
+        await using (var comando = new NpgsqlCommand(ConsultaResiduaisDeEstrangeira, Conexao))
+        {
+            await using var leitor = await comando.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
+            while (await leitor.ReadAsync(cancelamento).ConfigureAwait(false))
+            {
+                deEstrangeira.Add(leitor.GetFieldValue<uint>(0));
+            }
+        }
+
+        var semEstatistica = new List<(uint Visao, string Coluna)>();
+        await using (var comando = new NpgsqlCommand(ConsultaColunasDosResiduaisSemEstatistica, Conexao))
+        {
+            await using var leitor = await comando.ExecuteReaderAsync(cancelamento).ConfigureAwait(false);
+            while (await leitor.ReadAsync(cancelamento).ConfigureAwait(false))
+            {
+                semEstatistica.Add((leitor.GetFieldValue<uint>(0), leitor.GetString(1)));
+            }
+        }
+
         // Uma view do caminho pode ler de volta a própria materialized view ou outra que a lê (o banco aceita, e o REFRESH lê
         // o conteúdo antigo): a dependência que fecha o ciclo sai, e as do ciclo ficam incompletas, atualizadas até nada mudar.
         var lidas = visoes.Keys.ToDictionary(
@@ -1432,6 +1610,10 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
                 DependenciasIncompletas = dependencias.Exists(dependencia => dependencia.Visao == visao.Key && dependencia.Funcao)
                     || lidas[visao.Key].Any(lida => Alcanca(lidas, lida, visao.Key)),
                 Populada = visao.Value.Populada,
+                LeTabelaEstrangeira = deEstrangeira.Contains(visao.Key),
+                ColunasComEstatisticasDesligadas = [.. semEstatistica.Where(coluna => coluna.Visao == visao.Key).Select(coluna => coluna.Coluna)],
+                EstatisticasEstendidas = Ordenadas(estendidas[visao.Key]),
+                IndicesDeExpressao = Ordenados(indicesDeExpressao[visao.Key], indice => indice.Nome),
             })
             .ToList();
         if (objetosGrandes)
@@ -1474,9 +1656,15 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
     /// <param name="Banco">As permissões no banco.</param>
     /// <param name="LimparObjetosGrandes">Se o login apaga os large objects.</param>
     /// <param name="Tabelas">As permissões de cada tabela.</param>
-    /// <param name="Objetos">Se o login limpa cada materialized view e ajusta cada sequence (marcada).</param>
+    /// <param name="Objetos">As permissões de cada materialized view e de cada sequence (marcada).</param>
     internal sealed record AcessoBruto(
-        PermissoesBanco Banco, bool? LimparObjetosGrandes, Dictionary<NomeObjeto, PermissoesTabela> Tabelas, Dictionary<(NomeObjeto Nome, bool Sequence), bool?> Objetos);
+        PermissoesBanco Banco, bool? LimparObjetosGrandes, Dictionary<NomeObjeto, PermissoesTabela> Tabelas, Dictionary<(NomeObjeto Nome, bool Sequence), AcessoAoObjeto> Objetos);
+
+    /// <summary>O que o login pode numa materialized view ou numa sequence (só valem os do tipo dela); nulo se o objeto sumiu.</summary>
+    /// <param name="Pode">Se limpa a materialized view ou ajusta a sequence.</param>
+    /// <param name="LeUltimoValor">Se lê o valor atual da sequence.</param>
+    /// <param name="Estatisticas">Se refaz as estatísticas da materialized view.</param>
+    internal sealed record AcessoAoObjeto(bool? Pode, bool? LeUltimoValor, bool? Estatisticas);
 
     // O que a leitura da origem e do destino tira do banco inteiro.
     private sealed record BancoLido(PropriedadesBanco Propriedades, bool Utf8, int MaximoIdentificador);
@@ -1484,7 +1672,7 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
     // Uma linha da consulta das colunas, antes da colação e das referências da geração.
     private sealed record ColunaBruta(
         uint Tabela, short Numero, string Nome, string TipoNativo, bool NaoNulo, bool NaoNuloInvalido, char Geracao, char Identidade, uint Colacao,
-        TipoLido Tipo, string? TipoBase, bool FinalCitext, int Modificador, bool Restrita, uint? TipoSemDefault);
+        TipoLido Tipo, string? TipoBase, bool FinalCitext, int Modificador, bool Restrita, uint? TipoSemDefault, bool SemEstatistica);
 
     // Os campos da consulta das colunas, pelo nome, procurados uma vez.
     private sealed class CamposDaColuna(NpgsqlDataReader leitor)
@@ -1508,6 +1696,7 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
         private readonly int _modificador = leitor.GetOrdinal("modificador");
         private readonly int _restrita = leitor.GetOrdinal("restrita");
         private readonly int _tipoSemDefault = leitor.GetOrdinal("tipo_sem_default");
+        private readonly int _semEstatistica = leitor.GetOrdinal("sem_estatistica");
 
         internal ColunaBruta Ler(NpgsqlDataReader linha) => new(
             linha.GetFieldValue<uint>(_tabela),
@@ -1529,8 +1718,12 @@ internal sealed class LeitorEsquemaPostgreSql(ConexaoPostgreSql conexao, Action 
             linha.GetBoolean(_finalCitext),
             linha.GetInt32(_modificador),
             linha.GetBoolean(_restrita),
-            linha.IsDBNull(_tipoSemDefault) ? null : linha.GetFieldValue<uint>(_tipoSemDefault));
+            linha.IsDBNull(_tipoSemDefault) ? null : linha.GetFieldValue<uint>(_tipoSemDefault),
+            linha.GetBoolean(_semEstatistica));
     }
+
+    // A definição de uma sequence, antes das colunas que a usam.
+    private sealed record SequenceLida(NomeObjeto Nome, long Incremento, long Minimo, long Maximo, long Inicio, bool Ciclica);
 
     private sealed record TabelaLida(
         uint Oid, NomeObjeto Nome, TipoTabela Tipo, NomeObjeto? Pai, bool Estrangeira, bool Particionada, bool SegurancaDeLinha, string? Extensao);

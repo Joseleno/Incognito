@@ -66,7 +66,8 @@ internal sealed class LeitorEmMemoria(IReadOnlyDictionary<string, object?[][]> t
 
     internal int LeiturasDescartadas;
 
-    protected override Task<long?> LerMaiorValorAsyncCore(ReferenciaColuna coluna, CancellationToken cancelamento) => Task.FromResult<long?>(0);
+    protected override Task<IReadOnlyList<long?>> LerExtremosAsyncCore(PedidoExtremos pedido, CancellationToken cancelamento) =>
+        Task.FromResult<IReadOnlyList<long?>>([.. pedido.Itens.Select(_ => (long?)0)]);
 
     protected override Task<LeituraTabela> AbrirTabelaAsyncCore(PedidoLeituraTabela pedido, CancellationToken cancelamento)
     {
