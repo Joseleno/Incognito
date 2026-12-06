@@ -102,7 +102,8 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
 
     // A limpeza, do 18 em diante: as estatísticas das colunas das relações (as próprias e as herdadas, porque a mãe sem filhas
     // guarda as herdadas de antes) e as dos índices de expressão delas; com $2 falso, só as de alvo zero e as dos índices que
-    // a análise não refaz. Nenhum valor volta: só a contagem.
+    // a análise não refaz, pela regra do NaoRefeitos (o reltuples 0 vale só para o índice de verdade: o de uma particionada
+    // fica sempre com 0 e nunca guarda estatística). Nenhum valor volta: só a contagem.
     private const string LimparColunas = """
         SELECT pg_catalog.count(pg_catalog.pg_clear_attribute_stats(n.nspname, c.relname, a.attname, h.herdada))
         FROM pg_catalog.pg_class c
@@ -112,8 +113,10 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
         WHERE (c.oid = ANY ($1) AND ($2 OR a.attstattarget = 0))
            OR c.oid IN (SELECT x.indexrelid
                         FROM pg_catalog.pg_index x
+                        JOIN pg_catalog.pg_class ix ON ix.oid = x.indexrelid
                         WHERE x.indrelid = ANY ($1) AND x.indexprs IS NOT NULL
-                          AND ($2 OR NOT x.indisready OR EXISTS (SELECT FROM pg_catalog.pg_attribute i WHERE i.attrelid = x.indexrelid AND i.attstattarget = 0)))
+                          AND ($2 OR NOT x.indisready OR (ix.relkind = 'i' AND ix.reltuples = 0)
+                               OR EXISTS (SELECT FROM pg_catalog.pg_attribute i WHERE i.attrelid = x.indexrelid AND i.attstattarget = 0)))
         """;
 
     // A estatística das relações (linhas e páginas), antes da análise: a que o banco pular fica com reltuples -1, e a prova
@@ -177,8 +180,9 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
     // O que a análise não refaz, com a relação de cada um (o que é de relação sem linhas fica de fora): as colunas de alvo
     // zero, as estendidas com alvo zero ou sobre uma coluna de alvo zero, e os índices de expressão com uma coluna de alvo zero,
     // que não estão prontos, ou parciais sem nenhuma linha da amostra no predicado (a análise os deixa com reltuples 0 e não
-    // grava nada neles; sonda s15). Com $2 (o banco limpou antes), as colunas e os índices ficaram sem estatística, e só as
-    // estendidas, que a limpeza não alcança, guardam o conteúdo anterior.
+    // grava nada neles; sonda s15). O índice de uma particionada fica de fora: o reltuples dele é sempre 0, e a estatística fica
+    // no índice de cada partição (sonda s17). Com $2 (o banco limpou antes), as colunas e os índices ficaram sem estatística, e
+    // só as estendidas, que a limpeza não alcança, guardam o conteúdo anterior.
     private const string NaoRefeitos = """
         SELECT 'c', n.nspname, c.relname, NULL, a.attname
         FROM pg_catalog.pg_attribute a
@@ -200,7 +204,7 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
         JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid
         JOIN pg_catalog.pg_class c ON c.oid = x.indrelid
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE NOT $2 AND x.indrelid = ANY ($1) AND x.indexprs IS NOT NULL
+        WHERE NOT $2 AND x.indrelid = ANY ($1) AND x.indexprs IS NOT NULL AND i.relkind = 'i'
           AND (NOT x.indisready OR i.reltuples = 0 OR EXISTS (SELECT FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.indexrelid AND a.attstattarget = 0))
         """;
 
@@ -547,7 +551,7 @@ internal sealed class FinalizacaoPostgreSql(ConexaoPostgreSql conexao, BloqueioP
     private static IncognitoException? ErroDosObjetosGrandes(PostgresException erro, NomeObjeto objeto) => erro.SqlState switch
     {
         PostgresErrorCodes.OutOfMemory => new(CodigosPostgreSql.TravasDemais, "A tabela de travas (max_locks_per_transaction) ou a memória do servidor se esgotou num lote de large objects."),
-        PostgresErrorCodes.InsufficientPrivilege => new(CodigosPostgreSql.ObjetoGrandeQueSobra, "O login não apaga um large object do destino, ou não limpa a estatística deles."),
+        PostgresErrorCodes.InsufficientPrivilege => new(CodigosPostgreSql.ObjetoGrandeQueSobra, "O login não apaga um large object do destino."),
         _ => null,
     };
 

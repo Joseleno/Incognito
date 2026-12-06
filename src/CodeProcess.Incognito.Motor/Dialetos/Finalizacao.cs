@@ -82,8 +82,8 @@ public sealed class EstatisticasAtualizadas
     private readonly IReadOnlyList<NomeObjeto> _objetosNaoRefeitos = [];
 
     /// <summary>
-    /// O alvo, as partições (também as particionadas do meio da árvore) e as filhas dele que terminaram sem linha, cada um uma
-    /// vez: a análise não grava nada neles, e eles ficam com o que tinham.
+    /// O alvo e as partições dele (também as particionadas do meio da árvore) que terminaram sem linha, cada um uma vez: a
+    /// análise não grava nada neles, e eles ficam com o que tinham.
     /// </summary>
     public required IReadOnlyList<NomeObjeto> SemLinhas { get => _semLinhas; init => _semLinhas = Lista.Copiar(value, nameof(SemLinhas)); }
 

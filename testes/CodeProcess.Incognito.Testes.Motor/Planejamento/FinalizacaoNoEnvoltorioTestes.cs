@@ -454,6 +454,28 @@ public sealed class FinalizacaoNoEnvoltorioTestes
         }
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task O_fim_que_diz_que_limpou_num_banco_que_nao_limpa_se_contradiz(bool limpa, bool aceito)
+    {
+        var provedor = new ProvedorDoPlanejar { LimpaEstatisticas = false, Lote = new LoteApagado { Apagados = 0, Ultimo = null, EstatisticaLimpa = limpa } };
+        await using var destino = await ConectarAsync(provedor);
+        await using var concessao = await AdquirirAsync(destino);
+        var emCurso = destino.ApagarObjetosGrandesAsync(concessao, 10L, TestContext.Current.CancellationToken);
+
+        if (aceito)
+        {
+            Assert.False((await emCurso).EstatisticaLimpa);
+        }
+        else
+        {
+            var falha = await Assert.ThrowsAsync<FalhaDialetoException>(() => emCurso);
+            SemVazamento(falha);
+            Assert.Equal("INC3002", falha.Codigo);
+        }
+    }
+
     // O resultado do ANALYZE com um nome repetido, por lista.
     private static readonly Dictionary<string, EstatisticasAtualizadas> _repetidas = new()
     {
