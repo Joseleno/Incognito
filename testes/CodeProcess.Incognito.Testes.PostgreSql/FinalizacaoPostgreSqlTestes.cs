@@ -6,8 +6,10 @@ namespace CodeProcess.Incognito.Testes.PostgreSql;
 
 /// <summary>
 /// A finalização no PostgreSQL, além da suíte (que só exige um código da faixa dos dialetos): o código exato de cada recusa
-/// do ajuste da sequence, da atualização da view e das estatísticas, a sequence segurada por outra sessão, os large objects
-/// com os privilégios antigos, e a limpeza do 18 (a estendida que não se recria, a partição e a view não populada).
+/// do ajuste da sequence, da atualização da view e das estatísticas, o ajuste nas bordas de 64 bits, a view que chega à
+/// estrangeira por outro caminho, o índice de expressão da particionada e o parcial sem linha no predicado, a sequence
+/// segurada por outra sessão, os large objects com os privilégios antigos, e a limpeza do 18 (a estendida que não se
+/// recria, a partição e a view não populada).
 /// </summary>
 /// <param name="servidor">O servidor (fixture de assembly).</param>
 public sealed class FinalizacaoPostgreSqlTestes(ServidorPostgreSql servidor)
@@ -57,6 +59,49 @@ public sealed class FinalizacaoPostgreSqlTestes(ServidorPostgreSql servidor)
             Assert.Equal(
                 new object?[] { "100000 true", "-100000 true" },
                 [await servidor.ConsultarAsync(banco, "SELECT last_value || ' ' || is_called FROM fin.seq_sobe", cancelamento), await servidor.ConsultarAsync(banco, "SELECT last_value || ' ' || is_called FROM fin.seq_desce", cancelamento)]);
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task O_ajuste_nas_bordas_de_64_bits_compara_sem_estourar()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = await servidor.CriarBancoDaFinalizacaoAsync(cancelamento);
+        try
+        {
+            // As faixas padrão de bigint, a um passo do fim; e um passo tão longo que a diferença vezes o passo passa de 64 bits.
+            await servidor.ExecutarAsync(
+                banco,
+                """
+                SET ROLE incognito_dono;
+                CREATE SEQUENCE fin.seq_borda_sobe;
+                CREATE SEQUENCE fin.seq_borda_desce INCREMENT BY -1;
+                CREATE SEQUENCE fin.seq_passo_longo INCREMENT BY 1000000000000;
+                SELECT pg_catalog.setval('fin.seq_borda_sobe', 9223372036854775806, true);
+                SELECT pg_catalog.setval('fin.seq_borda_desce', -9223372036854775807, true);
+                RESET ROLE;
+                """,
+                cancelamento);
+            await using var destino = await ConectarAsync(banco);
+            await using var concessao = (await destino.Bloqueio.TentarAdquirirAsync(cancelamento))!;
+
+            // O próximo valor pedido passa do fim da faixa: está adiante do atual, que é o último.
+            Assert.True(await destino.Finalizacao.AjustarSequenceAsync(new("fin", "seq_borda_sobe"), long.MaxValue, chamada: true, podeBaixar: false, cancelamento));
+            Assert.True(await destino.Finalizacao.AjustarSequenceAsync(new("fin", "seq_borda_desce"), long.MinValue, chamada: true, podeBaixar: false, cancelamento));
+            Assert.False(await destino.Finalizacao.AjustarSequenceAsync(new("fin", "seq_borda_sobe"), 5, chamada: true, podeBaixar: false, cancelamento));
+            Assert.True(await destino.Finalizacao.AjustarSequenceAsync(new("fin", "seq_passo_longo"), 10_000_000_000_000_000, chamada: false, podeBaixar: false, cancelamento));
+            Assert.Equal(
+                new object?[] { "9223372036854775807 true", "-9223372036854775808 true", "10000000000000000 false" },
+                [
+                    await servidor.ConsultarAsync(banco, "SELECT last_value || ' ' || is_called FROM fin.seq_borda_sobe", cancelamento),
+                    await servidor.ConsultarAsync(banco, "SELECT last_value || ' ' || is_called FROM fin.seq_borda_desce", cancelamento),
+                    await servidor.ConsultarAsync(banco, "SELECT last_value || ' ' || is_called FROM fin.seq_passo_longo", cancelamento),
+                ]);
         }
         finally
         {
@@ -194,6 +239,48 @@ public sealed class FinalizacaoPostgreSqlTestes(ServidorPostgreSql servidor)
             Assert.Equal("INC3149", falha.Codigo);
             Assert.Null(falha.InnerException);
             Assert.Equal(SituacaoVisao.Atualizada, await destino.Finalizacao.AtualizarVisaoAsync(new("fin", "v_sobre_comum"), comDados: true, cancelamento));
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task A_view_que_chega_a_estrangeira_por_view_comum_por_particao_ou_por_heranca_e_recusada()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = await servidor.CriarBancoDaFinalizacaoAsync(cancelamento);
+        try
+        {
+            // Pelo catálogo, com ou sem dados: a v_via_comum lê uma view comum sobre a estrangeira; a v_via_particionada, uma
+            // particionada com uma partição estrangeira; a v_via_heranca, a est_mae, que tem uma filha estrangeira.
+            await servidor.ExecutarAsync(
+                banco,
+                """
+                CREATE TABLE fin.part_remota (id integer, a text) PARTITION BY LIST (id);
+                CREATE FOREIGN TABLE fin.part_remota_1 PARTITION OF fin.part_remota FOR VALUES IN (1) SERVER arquivos OPTIONS (filename '/dev/null');
+                GRANT SELECT ON fin.part_remota TO incognito_dono;
+                SET ROLE incognito_dono;
+                CREATE VIEW fin.comum_remota AS SELECT a FROM fin.remota;
+                CREATE MATERIALIZED VIEW fin.v_via_comum AS SELECT a FROM fin.comum_remota WITH NO DATA;
+                CREATE MATERIALIZED VIEW fin.v_via_particionada AS SELECT a FROM fin.part_remota WITH NO DATA;
+                CREATE MATERIALIZED VIEW fin.v_via_heranca AS SELECT pg_catalog.count(*) AS n FROM fin.est_mae WITH NO DATA;
+                RESET ROLE;
+                """,
+                cancelamento);
+            await using var destino = await ConectarAsync(banco);
+            await using var concessao = (await destino.Bloqueio.TentarAdquirirAsync(cancelamento))!;
+            foreach (var visao in new[] { "v_via_comum", "v_via_particionada", "v_via_heranca" })
+            {
+                foreach (var comDados in new[] { true, false })
+                {
+                    var falha = await Assert.ThrowsAsync<IncognitoException>(() => destino.Finalizacao.AtualizarVisaoAsync(new("fin", visao), comDados, cancelamento));
+                    Assert.Equal((visao, comDados, "INC3157"), (visao, comDados, falha.Codigo));
+                    Assert.Null(falha.InnerException);
+                }
+            }
         }
         finally
         {
@@ -408,6 +495,89 @@ public sealed class FinalizacaoPostgreSqlTestes(ServidorPostgreSql servidor)
             Assert.Equal(esperados, atualizadas.ObjetosNaoRefeitos.Select(nome => nome.ToString()));
             Assert.Equal(!limpa, (await LerEstatisticasAsync(banco, "parcial_expressao")).Contains(Residual, StringComparison.Ordinal));
             Assert.DoesNotContain(Residual, await LerEstatisticasAsync(banco, "parcial_total"), StringComparison.Ordinal);
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task O_indice_de_expressao_da_particionada_so_guarda_estatistica_nas_particoes_e_nao_sai_na_lista()
+    {
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = await servidor.CriarBancoDaFinalizacaoAsync(cancelamento);
+        try
+        {
+            // O índice da raiz nunca guarda estatística (o reltuples dele fica 0); o de cada partição guarda, e a análise o refaz.
+            await servidor.ExecutarAsync(
+                banco,
+                """
+                SET ROLE incognito_dono;
+                CREATE TABLE fin.part_expressao (id integer, nome text) PARTITION BY RANGE (id);
+                CREATE TABLE fin.part_expressao_1 PARTITION OF fin.part_expressao FOR VALUES FROM (0) TO (1000) WITH (autovacuum_enabled = false);
+                INSERT INTO fin.part_expressao SELECT g, 'residual7c2d9e' FROM pg_catalog.generate_series(1, 100) g;
+                CREATE INDEX part_expressao_lower ON fin.part_expressao (pg_catalog.lower(nome));
+                ANALYZE fin.part_expressao;
+                UPDATE fin.part_expressao SET nome = 'novo';
+                RESET ROLE;
+                """,
+                cancelamento);
+            await using var destino = await ConectarAsync(banco);
+            await using var concessao = (await destino.Bloqueio.TentarAdquirirAsync(cancelamento))!;
+            var atualizadas = await destino.Finalizacao.AtualizarEstatisticasAsync(new("fin", "part_expressao"), cancelamento);
+            Assert.Empty(atualizadas.ObjetosNaoRefeitos);
+            Assert.Empty(atualizadas.SemLinhas);
+            var daParticao = await LerEstatisticasAsync(banco, "part_expressao_1_lower_idx");
+            Assert.DoesNotContain(Residual, daParticao, StringComparison.Ordinal);
+            Assert.Contains("novo", daParticao, StringComparison.Ordinal);
+
+            // No 18, as duas limpezas passam pelo índice da raiz sem falhar.
+            if (servidor.Versao >= 180000)
+            {
+                Assert.Empty(await destino.Finalizacao.LimparEstatisticasAsync(new("fin", "part_expressao"), AlcanceLimpeza.SoONaoRefeito, cancelamento));
+                Assert.Contains("novo", await LerEstatisticasAsync(banco, "part_expressao_1_lower_idx"), StringComparison.Ordinal);
+                Assert.Empty(await destino.Finalizacao.LimparEstatisticasAsync(new("fin", "part_expressao"), AlcanceLimpeza.Tudo, cancelamento));
+                Assert.Equal("", await LerEstatisticasAsync(banco, "part_expressao_1_lower_idx"));
+            }
+        }
+        finally
+        {
+            await servidor.ApagarAsync(banco);
+        }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task No_18_a_limpeza_do_que_nao_se_refaz_alcanca_o_indice_parcial_sem_linha_no_predicado()
+    {
+        Assert.SkipWhen(servidor.Versao < 180000, "Antes do 18, o banco não limpa estatísticas.");
+        var cancelamento = TestContext.Current.CancellationToken;
+        var banco = await servidor.CriarBancoDaFinalizacaoAsync(cancelamento);
+        try
+        {
+            // Analisado de novo depois que nenhuma linha satisfaz o predicado: o parcial fica com reltuples 0 e com o residual.
+            await servidor.ExecutarAsync(
+                banco,
+                """
+                SET ROLE incognito_dono;
+                CREATE TABLE fin.parcial (a text, b integer) WITH (autovacuum_enabled = false);
+                INSERT INTO fin.parcial SELECT 'residual7c2d9e', 1 FROM pg_catalog.generate_series(1, 100) g;
+                CREATE INDEX parcial_expressao ON fin.parcial (pg_catalog.lower(a)) WHERE b = 1;
+                CREATE INDEX parcial_total ON fin.parcial (pg_catalog.lower(a));
+                ANALYZE fin.parcial;
+                UPDATE fin.parcial SET a = 'novo', b = 2;
+                ANALYZE fin.parcial;
+                RESET ROLE;
+                """,
+                cancelamento);
+            Assert.Contains(Residual, await LerEstatisticasAsync(banco, "parcial_expressao"), StringComparison.Ordinal);
+            await using var destino = await ConectarAsync(banco);
+            await using var concessao = (await destino.Bloqueio.TentarAdquirirAsync(cancelamento))!;
+            Assert.Empty(await destino.Finalizacao.LimparEstatisticasAsync(new("fin", "parcial"), AlcanceLimpeza.SoONaoRefeito, cancelamento));
+            Assert.Equal("", await LerEstatisticasAsync(banco, "parcial_expressao"));
+            Assert.Contains("novo", await LerEstatisticasAsync(banco, "parcial_total"), StringComparison.Ordinal);
         }
         finally
         {

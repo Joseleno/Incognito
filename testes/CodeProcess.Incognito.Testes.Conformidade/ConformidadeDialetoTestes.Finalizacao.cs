@@ -263,6 +263,7 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>
             casos.LimpaEstatistica
                 ? "Objetos grandes: o fim da varredura não disse que limpou a estatística, e a fixture espera a limpeza."
                 : "Objetos grandes: o fim da varredura disse que limpou a estatística, e a fixture espera que ela fique.");
+        Assert.True(!limpa || finalizacao.LimpaEstatisticas, "Objetos grandes: o fim da varredura disse que limpou a estatística, e o dialeto diz que o banco não limpa.");
 
         // A varredura de novo, sem nada: o fim, sem lote.
         var vazio = await finalizacao.ApagarObjetosGrandesAsync(null, cancelamento);
@@ -679,6 +680,50 @@ public abstract partial class ConformidadeDialetoTestes<TFixture>
                 assembly.StartsWith("CodeProcess.Incognito", StringComparison.Ordinal) || assembly == typeof(object).Assembly.GetName().Name,
                 $"Finalização: a falha de {nome} sai como {erro.GetType().Name}, um tipo de fora do Incognito e da biblioteca base.");
         }
+    }
+
+    [Fact]
+    [Trait(CategoriaDaSuite.Nome, CategoriaDaSuite.Valor)]
+    public async Task A_finalizacao_ja_cancelada_volta_como_cancelamento_e_nao_muda_nada()
+    {
+        if (!(Esperado.Ajustes.Existe && Esperado.ObjetosGrandes.Existe && Esperado.Visoes.Existe && Esperado.Estatisticas.Existe))
+        {
+            return;
+        }
+
+        var cancelamento = TestContext.Current.CancellationToken;
+        var cancelado = new CancellationToken(canceled: true);
+        var ajuste = Esperado.Ajustes.Valor.Ascendente;
+        var visao = Esperado.Visoes.Valor.Base;
+        await using var banco = await Fixtura.CriarBancoDaFinalizacaoAsync(cancelamento);
+        await using var concessao = await AdquirirAsync(banco.Destino);
+        var finalizacao = banco.Destino.Finalizacao;
+        var objetosGrandes = await Fixtura.ContarObjetosGrandesAsync(banco, cancelamento);
+        var linhasDaVisao = await Fixtura.LerVisaoAsync(banco, visao, cancelamento);
+        foreach (var (nome, operacao) in OperacoesDaFinalizacao(
+            finalizacao => finalizacao.AjustarSequenceAsync(ajuste.Sequence, ajuste.Valor + (10 * ajuste.Incremento), chamada: true, podeBaixar: false, cancelado),
+            finalizacao => finalizacao.ApagarObjetosGrandesAsync(null, cancelado),
+            finalizacao => finalizacao.AtualizarVisaoAsync(visao, comDados: false, cancelado),
+            finalizacao => finalizacao.AtualizarEstatisticasAsync(Esperado.Estatisticas.Valor.Comum, cancelado),
+            finalizacao => finalizacao.LimparEstatisticasAsync(Esperado.Estatisticas.Valor.Comum, AlcanceLimpeza.Tudo, cancelado)))
+        {
+            if (nome == nameof(FinalizacaoDestino.LimparEstatisticasAsync) && !finalizacao.LimpaEstatisticas)
+            {
+                continue;
+            }
+
+            var erro = await Record.ExceptionAsync(() => operacao(finalizacao));
+            Assert.True(erro is OperationCanceledException, $"Finalização: {nome} com o cancelamento já pedido {Descrever(erro)}, e não OperationCanceledException.");
+        }
+
+        await ConferirSequenceAsync(banco, ajuste.Sequence, ajuste.Valor, ajuste.Chamada, "depois do ajuste cancelado");
+        Assert.True(await Fixtura.ContarObjetosGrandesAsync(banco, cancelamento) == objetosGrandes, "Finalização: o apagamento cancelado apagou large objects.");
+        var depois = await Fixtura.LerVisaoAsync(banco, visao, cancelamento);
+        Assert.True(
+            depois is not null && linhasDaVisao is not null && depois.SequenceEqual(linhasDaVisao, StringComparer.Ordinal),
+            $"Finalização: a atualização cancelada mudou {visao}.");
+        var finalizado = await Record.ExceptionAsync(() => finalizacao.AtualizarVisaoAsync(visao, comDados: false, cancelamento));
+        Assert.True(finalizado is null, $"Finalização: depois dos cancelamentos, a operação seguinte {Descrever(finalizado)}.");
     }
 
     [Fact]

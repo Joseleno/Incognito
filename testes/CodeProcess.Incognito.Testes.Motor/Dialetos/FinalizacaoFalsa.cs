@@ -5,31 +5,32 @@ namespace CodeProcess.Incognito.Testes.Motor.Dialetos;
 
 /// <summary>
 /// A finalização falsa: exige a concessão viva, ajusta as sequences do estado do banco como o contrato diz (no sentido do
-/// incremento, na faixa e só as que o login lê e ajusta), recusa o objeto que não existe e limpa só na variante completa
-/// (onde também limpa antes de refazer).
+/// incremento, na faixa e só as que o login lê e ajusta), recusa o objeto que não existe, não faz nada com o cancelamento
+/// já pedido e limpa só na variante completa (onde também limpa antes de refazer).
 /// </summary>
 internal sealed class FinalizacaoFalsa(BloqueioFalso bloqueio, EstadoDaFinalizacaoFalsa estado, bool limpa, Defeito defeito) : FinalizacaoDestino
 {
-    public override bool LimpaEstatisticas => limpa;
+    // Com o defeito, o dialeto limpa e diz que o banco não limpa.
+    public override bool LimpaEstatisticas => limpa && defeito != Defeito.LimpezaNaoDeclarada;
 
     protected override Task<bool> AjustarSequenceAsyncCore(NomeObjeto sequence, long valor, bool chamada, bool podeBaixar, CancellationToken cancelamento) =>
-        Fazer(() => estado.Ajustar(sequence, valor, chamada, podeBaixar, defeito));
+        Fazer(() => estado.Ajustar(sequence, valor, chamada, podeBaixar, defeito), cancelamento);
 
     protected override Task<LoteApagado> ApagarObjetosGrandesAsyncCore(long? depoisDe, CancellationToken cancelamento) =>
-        Fazer(() => estado.ApagarObjetosGrandes(depoisDe, limpa, defeito));
+        Fazer(() => estado.ApagarObjetosGrandes(depoisDe, limpa, defeito), cancelamento);
 
     protected override Task<SituacaoVisao> AtualizarVisaoAsyncCore(NomeObjeto visao, bool comDados, CancellationToken cancelamento) =>
-        Fazer(() => estado.AtualizarVisao(visao, comDados, defeito));
+        Fazer(() => estado.AtualizarVisao(visao, comDados, defeito), cancelamento);
 
     protected override Task<EstatisticasAtualizadas> AtualizarEstatisticasAsyncCore(NomeObjeto alvo, CancellationToken cancelamento) =>
-        Fazer(() => estado.AtualizarEstatisticas(alvo, limpa, defeito));
+        Fazer(() => estado.AtualizarEstatisticas(alvo, limpa, defeito), cancelamento);
 
     protected override Task<IReadOnlyList<NomeObjeto>> LimparEstatisticasAsyncCore(NomeObjeto alvo, AlcanceLimpeza alcance, CancellationToken cancelamento) =>
-        Fazer(() => estado.LimparEstatisticas(alvo, alcance, defeito));
+        Fazer(() => estado.LimparEstatisticas(alvo, alcance, defeito), cancelamento);
 
     internal static IncognitoException Inexistente() => new("INC3399", "O objeto não existe no destino.");
 
-    private Task<T> Fazer<T>(Func<T> operacao)
+    private Task<T> Fazer<T>(Func<T> operacao, CancellationToken cancelamento)
     {
         try
         {
@@ -43,6 +44,12 @@ internal sealed class FinalizacaoFalsa(BloqueioFalso bloqueio, EstadoDaFinalizac
             {
                 concessao.MarcarPerda();
                 throw new IncognitoException("INC3399", "O bloqueio se perdeu.");
+            }
+
+            // O cancelamento pedido antes: nada é feito.
+            if (cancelamento.IsCancellationRequested && defeito != Defeito.FinalizacaoIgnoraCancelamento)
+            {
+                return Task.FromCanceled<T>(cancelamento);
             }
 
             return Task.FromResult(operacao());
