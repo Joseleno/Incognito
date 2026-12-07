@@ -44,7 +44,7 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.linguagem }}
           build-mode: none
@@ -54,6 +54,6 @@ jobs:
             paths-ignore:
               - benchmarks/CodeProcess.Incognito.Benchmarks/RodadaBenchmarks.cs
               - benchmarks/CodeProcess.Incognito.Benchmarks/PrototipoAesBenchmarks.cs
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.linguagem }}
