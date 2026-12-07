@@ -1,2 +1,2 @@
 # Nunca construída: o FROM é lido pelos testes. O Dependabot atualiza a versão menor e o digest.
-FROM postgres:16.15-trixie@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
+FROM postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
